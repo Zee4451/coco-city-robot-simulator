@@ -67,7 +67,7 @@ export class AudioSystem {
     o.start(t); o.stop(t + dur + 0.02);
   }
 
-  sfx(name: "beep" | "alert" | "success" | "lid" | "lock" | "bump" | "order" | "swap" | "step") {
+  sfx(name: "beep" | "alert" | "success" | "lid" | "lock" | "bump" | "order" | "swap" | "step" | "horn" | "power") {
     if (name === "beep") this.tone(880, 0.12);
     if (name === "alert") { this.tone(720, 0.14, 0.14, "square"); this.tone(540, 0.18, 0.14, "square", 0.16); }
     if (name === "success") [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.3, 0.14, "triangle", i * 0.11));
@@ -77,6 +77,31 @@ export class AudioSystem {
     if (name === "bump") this.tone(75, 0.22, 0.4, "triangle", 0, -35);
     if (name === "swap") { this.tone(140, 0.9, 0.12, "sawtooth", 0, -60); this.tone(100, 0.1, 0.3, "square", 1.0); }
     if (name === "step") this.tone(1200, 0.05, 0.08);
+    if (name === "horn") {
+      const c = this.ctx;
+      if (c) {
+        const t = c.currentTime, dur = 0.28;
+        const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1400;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.16, t + 0.025);
+        g.gain.setValueAtTime(0.15, t + dur - 0.06);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        for (const freq of [390, 490]) {
+          const o = c.createOscillator();
+          o.type = "sawtooth";
+          o.frequency.setValueAtTime(freq, t);
+          o.connect(f);
+          o.start(t);
+          o.stop(t + dur + 0.02);
+        }
+        f.connect(g); g.connect(this.master);
+      }
+    }
+    if (name === "power") {
+      this.tone(420, 0.09, 0.14, "triangle", 0, -180);
+      this.tone(640, 0.11, 0.11, "sine", 0.08, 120);
+    }
   }
 
   update(s: SoundScene, dt: number) {

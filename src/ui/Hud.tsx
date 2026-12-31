@@ -4,6 +4,7 @@ import { useUI } from "../engine/store";
 import { STAGE_TEXT } from "../gameplay/missions";
 import { MapView } from "./MapView";
 import { FppOverlay } from "./FppOverlay";
+import { TouchControls } from "./TouchControls";
 import { Btn, Label, Panel, fmtTime, keyName } from "./common";
 
 const TRAINING = ["Drive forward 3 m (W)", "Rotate in place (A / D)", "Emergency brake (Space)", "Change camera (C)", "Toggle lights (F)", "Open the cargo lid (stop, then E)", "Show the LiDAR scan (V)", "Open the dashboard (Tab)", "Open the map (M) and click a destination", "Engage autonomy (Q)"];
@@ -54,12 +55,12 @@ export function MissionCard({ engine, compact = false }: { engine: Engine; compa
   );
 }
 
-function Alerts() {
+function Alerts({ compact = false }: { compact?: boolean }) {
   const alerts = useUI((s) => s.alerts), now = useUI((s) => s.tel?.simTime ?? 0);
   return (
-    <div className="flex flex-col items-center gap-1.5">
+    <div className={`flex flex-col gap-1.5 ${compact ? "items-start sm:items-center" : "items-center"}`}>
       {alerts.filter((a) => now - a.at < 5).slice(-3).map((a) => (
-        <div key={a.id} className={`rounded-full px-4 py-1.5 text-sm font-semibold shadow-lg ${a.level === "error" ? "bg-red-600 text-white" : a.level === "warn" ? "bg-amber-400 text-slate-950" : "bg-slate-950/80 text-white"}`}>{a.msg}</div>
+        <div key={a.id} className={`rounded-full font-semibold shadow-lg ${compact ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm"} ${a.level === "error" ? "bg-red-600 text-white" : a.level === "warn" ? "bg-amber-400 text-slate-950" : "bg-slate-950/80 text-white"}`}>{a.msg}</div>
       ))}
     </div>
   );
@@ -166,7 +167,7 @@ function ResultRankStrip({ engine }: { engine: Engine }) {
 export function Hud({ engine }: { engine: Engine }) {
   const t = useUI((s) => s.tel), cargo = useUI((s) => s.cargo), mode = useUI((s) => s.mode), training = useUI((s) => s.training);
   const panel = useUI((s) => s.panel), settings = useUI((s) => s.settings), result = useUI((s) => s.result), challenge = useUI((s) => s.challenge);
-  const time = useUI((s) => s.time), weather = useUI((s) => s.weather), fpp = useUI((s) => s.fpp);
+  const time = useUI((s) => s.time), weather = useUI((s) => s.weather), fpp = useUI((s) => s.fpp), controls = useUI((s) => s.controls);
   const [help, setHelp] = useState(true);
   const helpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -181,16 +182,40 @@ export function Hud({ engine }: { engine: Engine }) {
   const k = settings.keys;
   const batt = Math.round(t.battery * 100);
 
+  const touchMode = controls.touchActive;
+
   return (
     <div className="pointer-events-none absolute inset-0 select-none text-white">
       {fpp ? (
         <>
           <FppOverlay engine={engine} />
-          <div className="absolute left-1/2 top-11 flex max-w-[42vw] -translate-x-1/2 flex-col items-center gap-2 text-center">
+          <div className={`absolute flex flex-col gap-2 ${touchMode ? "left-2 top-[76px] max-w-[56vw] items-start text-left sm:left-1/2 sm:top-11 sm:max-w-[42vw] sm:-translate-x-1/2 sm:items-center sm:text-center" : "left-1/2 top-11 max-w-[42vw] -translate-x-1/2 items-center text-center"}`}>
+            <Alerts compact={touchMode} />
+          </div>
+          {touchMode && <TouchControls engine={engine} />}
+          {settings.perf && !touchMode && (
+            <div className="absolute bottom-3 left-3">
+              <PerfOverlay />
+            </div>
+          )}
+        </>
+      ) : touchMode ? (
+        <>
+          {t.camera === "front camera" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
+          <TouchControls engine={engine} />
+          <div className="absolute left-1/2 top-14 flex max-w-[82vw] -translate-x-1/2 flex-col items-center gap-1.5 text-center">
+            {controls.parcelCam && (
+              <button
+                onClick={() => engine.setParcelCam(false)}
+                className="pointer-events-auto rounded-full bg-cyan-500/85 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
+              >
+                PARCEL CAM · Tap to exit
+              </button>
+            )}
             <Alerts />
           </div>
           {settings.perf && (
-            <div className="absolute bottom-3 left-3">
+            <div className="absolute left-3 top-24">
               <PerfOverlay />
             </div>
           )}
@@ -198,7 +223,7 @@ export function Hud({ engine }: { engine: Engine }) {
       ) : (
         <>
           {t.camera === "front camera" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
-          <div className="absolute left-4 top-4 flex flex-col items-start gap-2">
+          <div className="absolute left-4 top-4 hidden flex-col items-start gap-2 sm:flex">
             <MissionCard engine={engine} />
             {mode === "training" && (
               <Panel className="w-72">
@@ -218,15 +243,51 @@ export function Hud({ engine }: { engine: Engine }) {
                 <span className="font-mono text-sm">{Math.round(t.destDist)} m</span>
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {controls.botOff && (
+                <div className="rounded-full bg-red-600 px-3 py-1 text-xs font-black uppercase tracking-wider text-white shadow-lg">
+                  BOT OFF (E-Stop)
+                </div>
+              )}
+              {controls.overrideActive && (
+                <div className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black uppercase tracking-wider text-slate-950 shadow-lg">
+                  OVERRIDE ACTIVE
+                </div>
+              )}
+              {controls.parcelCam && (
+                <button
+                  onClick={() => engine.setParcelCam(false)}
+                  className="pointer-events-auto rounded-full bg-cyan-400 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
+                >
+                  PARCEL CAM · 2× → to exit
+                </button>
+              )}
+              {controls.speedCap < 4.49 && (
+                <div className="rounded-full bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-200 ring-1 ring-white/15">
+                  Cap {controls.speedCap.toFixed(1)} m/s
+                </div>
+              )}
+            </div>
             <Alerts />
           </div>
 
           <div className="absolute right-4 top-4 flex flex-col items-end gap-2">
-            <div className="pointer-events-auto h-48 w-48 overflow-hidden rounded-2xl ring-2 ring-white/15" onClick={() => useUI.setState({ panel: "map" })}>
+            <div className="pointer-events-auto hidden h-48 w-48 overflow-hidden rounded-2xl ring-2 ring-white/15 sm:block" onClick={() => useUI.setState({ panel: "map" })}>
               {panel === "none" && <MapView engine={engine} range={110} />}
             </div>
-            <div className="rounded-full bg-slate-950/75 px-3 py-1 text-xs capitalize">{time} · {weather} · {t.camera}</div>
-            <div className="pointer-events-auto flex gap-1">
+            <div className="flex items-center gap-1.5">
+              {controls.padConnected && (
+                <div
+                  title={controls.padName || "Xbox controller connected"}
+                  className="flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/40"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  Xbox
+                </div>
+              )}
+              <div className="rounded-full bg-slate-950/75 px-3 py-1 text-xs capitalize">{time} · {weather} · {t.camera}</div>
+            </div>
+            <div className="pointer-events-auto flex flex-wrap justify-end gap-1">
               <Btn className="bg-slate-950/75 text-xs" title="Controls help" aria-label="Toggle controls help" onClick={toggleHelp}>?</Btn>
               <Btn className="bg-slate-950/75 text-xs" title={`Toggle FPP multi-camera view (${keyName(k.fpp ?? "KeyP")})`} onClick={() => engine.toggleFpp()}>FPP ({keyName(k.fpp ?? "KeyP")})</Btn>
               <Btn className="bg-slate-950/75 text-xs" onClick={() => useUI.setState({ panel: "dashboard" })}>Dashboard ({keyName(k.dashboard)})</Btn>
@@ -236,17 +297,17 @@ export function Hud({ engine }: { engine: Engine }) {
           </div>
 
           <div className="absolute bottom-4 left-4">
-            <Panel className="flex items-end gap-5">
+            <Panel className="flex items-end gap-4 p-3 sm:gap-5 sm:p-4">
               <div>
-                <div className="font-mono text-4xl font-black leading-none">{(Math.abs(t.speed) * 2.237).toFixed(1)}</div>
+                <div className="font-mono text-3xl font-black leading-none sm:text-4xl">{(Math.abs(t.speed) * 2.237).toFixed(1)}</div>
                 <Label>mph · {Math.abs(t.speed).toFixed(1)} m/s</Label>
               </div>
-              <div className="w-32">
+              <div className="w-24 sm:w-32">
                 <div className="flex justify-between text-xs font-bold"><span>{t.charging ? "⚡ Charging" : "Battery"}</span><span>{batt}%</span></div>
                 <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-white/10"><div className={`h-full ${batt < 20 ? "bg-red-500" : batt < 45 ? "bg-amber-400" : "bg-emerald-400"} ${t.charging ? "animate-pulse" : ""}`} style={{ width: `${batt}%` }} /></div>
                 <div className="mt-1 text-[10px] text-slate-400">Range ≈ {(t.range / 1000).toFixed(2)} km</div>
               </div>
-              <div className="text-xs">
+              <div className="hidden text-xs sm:block">
                 <div>Cargo: <b className={cargo.open ? "text-amber-300" : "text-emerald-300"}>{cargo.open ? "OPEN" : cargo.loaded ? "LOADED" : "EMPTY"} {cargo.locked ? "🔒" : "🔓"}</b></div>
                 <div>State: <b className="capitalize">{t.state}</b></div>
                 <div className="text-slate-400">{t.surface}</div>
@@ -254,8 +315,8 @@ export function Hud({ engine }: { engine: Engine }) {
             </Panel>
           </div>
 
-          <div className="absolute bottom-4 right-4 flex flex-col items-end gap-2">
-            {help && (
+          <div className="absolute bottom-4 right-4 hidden flex-col items-end gap-2 sm:flex">
+            {help && !(settings.hideKbHelpOnTouch && controls.isTouchDevice) && (
               <Panel className="text-xs leading-5">
                 <b>W/S</b> drive · <b>A/D</b> turn · <b>Space</b> brake · <b>E</b> interact<br />
                 <b>C</b> camera · <b>{keyName(k.fpp ?? "KeyP")}</b> FPP · <b>F</b> lights · <b>M</b> map · <b>Tab</b> dashboard<br />
@@ -276,16 +337,16 @@ export function Hud({ engine }: { engine: Engine }) {
       )}
 
       {t.prompt && !result && panel === "none" && (
-        <div className={`absolute left-1/2 -translate-x-1/2 ${fpp ? "bottom-8" : "bottom-32"}`}>
-          <button onClick={() => engine.interact()} className="pointer-events-auto flex items-center gap-3 whitespace-nowrap rounded-full bg-slate-950/85 py-2 pl-2 pr-5 text-sm font-bold ring-1 ring-pink-400/60">
+        <div className={`absolute left-1/2 -translate-x-1/2 ${touchMode ? "bottom-24 z-20" : fpp ? "bottom-8" : "bottom-32"}`}>
+          <button onClick={() => engine.interact()} className={`pointer-events-auto flex items-center gap-3 whitespace-nowrap rounded-full bg-slate-950/85 py-2 pl-2 pr-5 text-sm font-bold ring-1 ring-pink-400/60 ${touchMode ? "min-h-[44px]" : ""}`}>
             <kbd className="rounded-full bg-pink-500 px-3 py-1">{keyName(k.interact)}</kbd>{t.prompt}
           </button>
         </div>
       )}
 
       {result && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
-          <Panel className="pointer-events-auto w-96 text-center">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/40 p-3">
+          <Panel className="pointer-events-auto max-h-[92vh] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto text-center">
             <Label>Delivery completed</Label>
             <div className="my-2 text-4xl text-amber-300">{"★".repeat(Math.round(result.rating))}<span className="text-white/20">{"★".repeat(5 - Math.round(result.rating))}</span></div>
             <div className="font-bold">{result.restaurant} → {result.customer}</div>

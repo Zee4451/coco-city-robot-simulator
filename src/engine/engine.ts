@@ -23,11 +23,11 @@ import { Pedestrians } from "../agents/pedestrians";
 import { buildLocations, type Place } from "../gameplay/locations";
 import { CHALLENGES, makeMission, score, type CargoAction, type Challenge } from "../gameplay/missions";
 import { AudioSystem } from "./audio";
-import { FPP_LAYOUT, type FppRect } from "./fppLayout";
+import { getFppLayout, type FppRect } from "./fppLayout";
 import { Input } from "./input";
 import { LeaderboardClient } from "./leaderboard";
 import { PROFILES, storeSave, storeSettings, freshSave, type Action, type Profile, type Quality, type Settings } from "./settings";
-import { useUI, type DriveMode, type GameMode, type Telemetry } from "./store";
+import { detectTouchDevice, useUI, type DriveMode, type GameMode, type Telemetry } from "./store";
 
 const DT = 1 / 60;
 const CAMERAS = ["chase", "close", "front camera", "overhead", "cinematic"] as const;
@@ -66,6 +66,10 @@ export class Engine {
   private lights = false;
   private camMode = 0;
   fpp = false;
+  speedCap = MAX_SPEED;
+  botOff = false;
+  parcelCam = false;
+  private isTouchDevice = detectTouchDevice();
   private fppSize = new THREE.Vector2();
   private lidOpen = 0;
   private swapT = 0;
@@ -194,10 +198,24 @@ export class Engine {
     }
     this.input = new Input(canvas, () => useUI.getState().settings, () => useUI.getState().screen === "playing");
     this.input.onAction = (a) => this.action(a);
+    this.input.onToggleBotOff = () => this.toggleBotOff();
+    this.input.onHorn = () => this.triggerHorn();
+    this.input.onToggleLid = () => this.toggleLid();
+    this.input.onCloseLidOrInteract = () => this.closeLidOrInteract();
+    this.input.onLights = (on) => this.setLights(on);
+    this.input.onSpeedCapDelta = (delta) => this.adjustSpeedCap(delta);
+    this.input.onZoom = (delta) => this.zoomBy(delta);
+    this.input.onParcelCam = (on) => this.setParcelCam(on);
+    this.input.onToggleFpp = () => this.toggleFpp();
+    this.input.onPadChange = (connected, name) => {
+      this.syncControls();
+      if (connected && useUI.getState().screen === "playing") this.alert(`Controller connected: ${name || "Gamepad"}`);
+    };
     window.addEventListener("resize", this.resize);
     document.addEventListener("visibilitychange", this.visibility);
     this.model.setLivery(settings.livery);
     this.applySettings(settings);
+    this.syncControls();
     await step(1, "Ready");
     if (this.disposed) return;
     useUI.setState({ screen: "menu" });
@@ -371,9 +389,14 @@ export class Engine {
     this.driveMode = "manual";
     this.camMode = 0;
     this.fpp = false;
+    this.botOff = false;
+    this.parcelCam = false;
     this.mapNavDone = false;
+    this.input.clearTouch();
     this.input.orbitYaw = 0; this.input.orbitPitch = 0; this.input.zoom = 1;
     useUI.setState({ screen: "playing", mode, mission: null, result: null, panel: "none", fpp: false, alerts: [], training: 0, challenge: null, cargo: { locked: true, open: false, loaded: false } });
+    this.model.setCargoLight(false);
+    this.syncControls();
     this.robot.setCargo(0);
     this.model.food.visible = false;
     this.robot.reset(this.hub.x, this.hub.z, this.hub.yaw);
@@ -406,13 +429,18 @@ export class Engine {
     this.clearChallenge();
     this.driveMode = "manual";
     this.fpp = false;
+    this.botOff = false;
+    this.parcelCam = false;
+    this.input.clearTouch();
     this.marker.visible = false;
     this.persist();
     this.charging = false;
     this.robot.setCargo(0);
     this.model.food.visible = false;
+    this.model.setCargoLight(false);
     this.robot.reset(this.hub.x, this.hub.z, this.hub.yaw);
     useUI.setState({ screen: "menu", mission: null, result: null, panel: "none", fpp: false, challenge: null, cargo: { locked: true, open: false, loaded: false } });
+    this.syncControls();
   }
 
   private clearChallenge() {
@@ -436,15 +464,151 @@ export class Engine {
     if (time === "night" && !this.lights) this.toggleLights(useUI.getState().screen !== "playing");
   }
 
-  toggleLights(quiet = false) { this.lights = !this.lights; if (!quiet) this.audio.sfx("step"); }
+  private isTouchActive(s: Settings) {
+    return s.controlMode === "touch" || (s.controlMode === "auto" && this.isTouchDevice);
+  }
+
+  private syncControls() {
+    const s = useUI.getState();
+    const next = {
+      padConnected: this.input?.padConnected ?? false,
+      padName: this.input?.padName ?? "",
+      isTouchDevice: this.isTouchDevice,
+      touchActive: this.isTouchActive(s.settings),
+      speedCap: Math.round(this.speedCap * 100) / 100,
+      botOff: this.botOff,
+      parcelCam: this.parcelCam,
+      overrideActive: !!(this.input?.padOverride || this.input?.touchOverride),
+      lightsOn: this.lights,
+    };
+    const cur = s.controls;
+    if (
+      cur.padConnected === next.padConnected &&
+      cur.padName === next.padName &&
+      cur.isTouchDevice === next.isTouchDevice &&
+      cur.touchActive === next.touchActive &&
+      cur.speedCap === next.speedCap &&
+      cur.botOff === next.botOff &&
+      cur.parcelCam === next.parcelCam &&
+      cur.overrideActive === next.overrideActive &&
+      cur.lightsOn === next.lightsOn
+    ) return;
+    useUI.setState({ controls: next });
+  }
+
+  setLights(on: boolean, quiet = false) {
+    if (this.lights === on) return;
+    this.lights = on;
+    if (!quiet) this.audio.sfx("step");
+    this.syncControls();
+  }
+
+  toggleLights(quiet = false) { this.setLights(!this.lights, quiet); }
   toggleLidar() { this.sensors.visible = !this.sensors.visible; }
+
+  toggleLid() {
+    const c = useUI.getState().cargo;
+    if (Math.abs(this.robot.speed) > 0.15) {
+      this.alert("Stop the robot before operating the cargo lid", "warn");
+      return;
+    }
+    if (c.open) {
+      this.cargoAction("close");
+      this.cargoAction("lock");
+    } else {
+      this.cargoAction("unlock");
+      this.cargoAction("open");
+    }
+    this.haptic(20);
+  }
+
+  closeLidOrInteract() {
+    const s = useUI.getState();
+    const inCargoStage = !!s.mission && (s.mission.stage === "loading" || s.mission.stage === "handoff");
+    if (s.cargo.open && !inCargoStage && Math.abs(this.robot.speed) < 0.2) {
+      this.cargoAction("close");
+      this.cargoAction("lock");
+      this.haptic(20);
+      return;
+    }
+    this.interact();
+  }
+
+  setSpeedCap(v: number) {
+    const next = THREE.MathUtils.clamp(v, 0.5, MAX_SPEED);
+    if (Math.abs(next - this.speedCap) < 0.005) return;
+    this.speedCap = next;
+    this.syncControls();
+  }
+
+  adjustSpeedCap(delta: number) {
+    this.setSpeedCap(this.speedCap + delta);
+  }
+
+  setBotOff(off: boolean) {
+    if (this.botOff === off) return;
+    this.botOff = off;
+    this.audio.sfx("power");
+    this.haptic(off ? 60 : 30);
+    this.alert(off ? "Bot OFF (E-Stop)" : "Bot ON", off ? "warn" : "info");
+    this.syncControls();
+  }
+
+  toggleBotOff() {
+    this.setBotOff(!this.botOff);
+  }
+
+  setParcelCam(on: boolean) {
+    const next = on && useUI.getState().screen === "playing";
+    if (next && this.fpp) {
+      this.fpp = false;
+      useUI.setState({ fpp: false });
+    }
+    if (this.parcelCam === next) return;
+    this.parcelCam = next;
+    this.model.setCargoLight(next || useUI.getState().cargo.open);
+    this.audio.sfx("step");
+    this.haptic(20);
+    this.syncControls();
+  }
+
+  toggleParcelCam() {
+    this.setParcelCam(!this.parcelCam);
+  }
+
+  triggerHorn() {
+    this.audio.sfx("horn");
+    this.haptic(40);
+  }
+
+  zoomBy(delta: number) {
+    this.input.zoom = THREE.MathUtils.clamp(this.input.zoom + delta, 0.55, 2.4);
+  }
+
+  haptic(ms = 25) {
+    if (!useUI.getState().settings.haptics) return;
+    try { navigator.vibrate?.(ms); } catch { /* unsupported */ }
+  }
+
+  setTouchThrottle(v: number) { this.input?.setTouchThrottle(v); }
+  setTouchSteer(w: number) { this.input?.setTouchSteer(w); }
+  setTouchOverride(on: boolean) {
+    this.input?.setTouchOverride(on);
+    this.syncControls();
+  }
+  setTouchBrake(on: boolean) { this.input?.setTouchBrake(on); }
 
   setFpp(on: boolean) {
     const next = on && useUI.getState().screen === "playing";
-    if (next === this.fpp && useUI.getState().fpp === next) return;
+    if (next && this.parcelCam) this.parcelCam = false;
+    if (next === this.fpp && useUI.getState().fpp === next) {
+      this.syncControls();
+      return;
+    }
     this.fpp = next;
     useUI.setState({ fpp: next });
     this.audio.sfx("step");
+    this.syncControls();
   }
 
   toggleFpp() {
@@ -720,6 +884,7 @@ export class Engine {
     this.leaderboard?.updateLivery(s.livery);
     this.camera.fov = s.fov;
     this.resize();
+    this.syncControls();
   }
 
   registerFeed(name: string, el: HTMLCanvasElement | null) {
@@ -746,26 +911,38 @@ export class Engine {
   // ---------------- simulation ----------------
   private command(dt: number): DriveCommand {
     const s = useUI.getState(), inp = this.input;
-    const cmd: DriveCommand = { v: 0, w: 0, estop: false };
+    const overrideActive = inp.padOverride || inp.touchOverride;
+    const cmd: DriveCommand = { v: 0, w: 0, estop: false, override: overrideActive, botOff: false };
     if (s.screen !== "playing") return cmd;
-    let th = (inp.held("forward") ? 1 : 0) - (inp.held("back") ? 1 : 0) + inp.padThrottle;
-    let st = (inp.held("left") ? 1 : 0) - (inp.held("right") ? 1 : 0) + inp.padSteer;
+    if (this.botOff && !overrideActive) {
+      cmd.estop = true;
+      cmd.botOff = true;
+      return cmd;
+    }
+    let th = (inp.held("forward") ? 1 : 0) - (inp.held("back") ? 1 : 0) + inp.padThrottle + inp.touchThrottle;
+    let st = (inp.held("left") ? 1 : 0) - (inp.held("right") ? 1 : 0) + inp.padSteer + inp.getShapedTouchSteer();
     th = THREE.MathUtils.clamp(th, -1, 1); st = THREE.MathUtils.clamp(st, -1, 1);
-    const estop = inp.held("brake") || inp.padButton(1);
+    const estop = inp.held("brake") || inp.touchBrake;
     if (inp.held("brake")) this.trainingCheck("brake");
     if (this.driveMode === "autonomous") {
       if (Math.abs(th) > 0.3 || Math.abs(st) > 0.3) { this.setDriveMode("manual", true); this.alert("Operator override: manual control"); }
       else {
         const c = this.autonomy.update(dt, this.robot, this.sensors, this.simTime, this.traffic.vehicles);
+        const cap = Math.max(0.5, this.speedCap);
+        c.v = THREE.MathUtils.clamp(c.v, -Math.min(1.6, cap), cap);
         c.estop = estop;
+        c.override = overrideActive;
+        c.botOff = false;
         return c;
       }
     }
-    cmd.v = th >= 0 ? th * MAX_SPEED : th * 1.6;
+    const maxFwd = overrideActive && s.cargo.open ? Math.min(this.speedCap, 1.8) : this.speedCap;
+    const maxRev = Math.min(1.6, maxFwd);
+    cmd.v = th >= 0 ? th * maxFwd : th * maxRev;
     cmd.w = st * 2.3 * (1 - Math.min(0.35, Math.abs(this.robot.speed) * 0.07));
     cmd.estop = estop;
-    if (this.driveMode === "assisted") {
-      const limit = this.speedLimit();
+    if (this.driveMode === "assisted" && !overrideActive) {
+      const limit = Math.min(this.speedLimit(), this.speedCap);
       cmd.v = Math.min(cmd.v, limit);
       const stopping = (this.robot.speed * this.robot.speed) / 6 + 0.75;
       if (cmd.v > 0) {
@@ -813,7 +990,7 @@ export class Engine {
     if (this.battery.level <= 0) { cmd = { v: 0, w: 0, estop: false }; if (playing) this.alert("Battery empty – open the dashboard and call recovery", "error"); }
     if (this.charging && (Math.abs(cmd.v) > 0.1 || Math.abs(cmd.w) > 0.1)) { this.charging = false; this.alert("Charging interrupted"); }
     if (this.swapT > 0) cmd = { v: 0, w: 0, estop: true };
-    if (s.cargo.open && Math.abs(cmd.v) > 0.05) { cmd.v = 0; this.alert("Close the cargo lid before driving", "warn"); }
+    if (s.cargo.open && !cmd.override && Math.abs(cmd.v) > 0.05) { cmd.v = 0; this.alert("Close the cargo lid before driving (hold A to override)", "warn"); }
     const wind = this.env.windAmount * Math.max(0, Math.sin(this.simTime * 0.9) * Math.sin(this.simTime * 0.37)) * 28;
     const before = this.robot.body.linvel();
     const bx = before.x, bz = before.z;
@@ -961,13 +1138,14 @@ export class Engine {
     m.lidarSpin.rotation.y += dt * 14;
     const swap = this.swapT > 0 ? Math.sin(Math.min(1, Math.max(0, (2.4 - this.swapT) / 2.4)) * Math.PI) : 0;
     m.batteries.position.z = -swap * 0.42;
-    const braking = this.input.held("brake") || this.autonomy.state.startsWith("waiting");
+    const braking = this.input.held("brake") || this.input.touchBrake || this.autonomy.state.startsWith("waiting");
     const pulse = 0.75 + 0.25 * Math.sin(this.simTime * 4);
-    const ring = this.charging || this.swapT > 0 ? 0x2bff9a : braking ? 0xff3b30 : this.driveMode === "autonomous" ? 0x41c8ff : this.driveMode === "assisted" ? 0xffc53d : 0xff8ad0;
+    const ring = this.botOff ? 0x551010 : this.charging || this.swapT > 0 ? 0x2bff9a : braking ? 0xff3b30 : this.driveMode === "autonomous" ? 0x41c8ff : this.driveMode === "assisted" ? 0xffc53d : 0xff8ad0;
     m.ring.color.setHex(ring).multiplyScalar(this.charging ? pulse : 1);
-    m.tail.color.setHex(braking ? 0xff2020 : this.lights ? 0xaa1018 : 0x55080c);
-    m.head.color.setHex(this.lights ? 0xffffff : 0x9aa0a8);
-    m.headlight.intensity = this.lights ? 26 : 0;
+    m.tail.color.setHex(this.botOff ? 0x220406 : braking ? 0xff2020 : this.lights ? 0xaa1018 : 0x55080c);
+    m.head.color.setHex(this.lights && !this.botOff ? 0xffffff : 0x9aa0a8);
+    m.headlight.intensity = this.lights && !this.botOff ? 26 : 0;
+    m.setCargoLight(this.parcelCam || s.cargo.open);
 
     this.blob.position.set(this.renderPos.x, heightAt(this.renderPos.x, this.renderPos.z) + 0.02, this.renderPos.z);
     this.blob.rotation.y = r.yaw;
@@ -975,7 +1153,7 @@ export class Engine {
     this.chargeFx.position.copy(this.renderPos);
     this.chargeFx.children.forEach((c, i) => { const k = (this.simTime * 0.6 + i / 3) % 1; c.position.y = k * 0.75; c.scale.setScalar(1.1 - k * 0.45); });
     const dash = s.panel === "dashboard" && s.screen === "playing";
-    const fppActive = this.fpp && !this.headless && s.screen === "playing" && s.panel === "none";
+    const fppActive = this.fpp && !this.parcelCam && !this.headless && s.screen === "playing" && s.panel === "none";
     this.updateCamera(dt);
     this.city.update(this.renderPos.x, this.renderPos.z, 1);
     this.city.updateSignals(this.simTime);
@@ -1028,12 +1206,13 @@ export class Engine {
       cam.updateProjectionMatrix();
     };
     // Widen FPP FOV and toe side cameras forward for seamless panoramic wrap without affecting Dashboard feeds.
-    renderPane(this.model.cams.left, FPP_LAYOUT.left, 96, -0.5);
+    const layout = getFppLayout(W, H);
+    renderPane(this.model.cams.left, layout.left, 96, -0.5);
     // Reuse the shadow map computed for the first pane across the remaining three cameras.
     this.renderer.shadowMap.autoUpdate = false;
-    renderPane(this.model.cams.front, FPP_LAYOUT.center, 80);
-    renderPane(this.model.cams.right, FPP_LAYOUT.right, 96, 0.5);
-    renderPane(this.model.cams.rear, FPP_LAYOUT.back, 72);
+    renderPane(this.model.cams.front, layout.center, 80);
+    renderPane(this.model.cams.right, layout.right, 96, 0.5);
+    renderPane(this.model.cams.rear, layout.back, 72);
     this.renderer.shadowMap.autoUpdate = prevShadowAuto;
     this.renderer.autoClear = prevAutoClear;
     this.renderer.setScissorTest(prevScissorTest);
@@ -1073,14 +1252,27 @@ export class Engine {
     let mode: (typeof CAMERAS)[number] | "menu" = CAMERAS[this.camMode];
     if (s.screen === "menu" || s.screen === "loading") mode = "menu";
     const oy = this.input.orbitYaw, op = this.input.orbitPitch, z = this.input.zoom;
-    if (mode === "front camera") {
-      this.model.cams.front.getWorldPosition(cam.position);
-      this.model.cams.front.getWorldQuaternion(cam.quaternion);
-      if (cam.fov !== 74) { cam.fov = 74; cam.updateProjectionMatrix(); }
+    if (s.screen === "playing" && this.parcelCam) {
+      this.model.group.updateMatrixWorld(true);
+      const cc = this.model.cams.cargo;
+      cc.getWorldPosition(cam.position);
+      cc.getWorldQuaternion(cam.quaternion);
+      if (cam.fov !== cc.fov || cam.near !== cc.near) {
+        cam.fov = cc.fov;
+        cam.near = cc.near;
+        cam.updateProjectionMatrix();
+      }
       this.camPos.copy(cam.position);
       return;
     }
-    if (cam.fov !== s.settings.fov) { cam.fov = s.settings.fov; cam.updateProjectionMatrix(); }
+    if (mode === "front camera") {
+      this.model.cams.front.getWorldPosition(cam.position);
+      this.model.cams.front.getWorldQuaternion(cam.quaternion);
+      if (cam.fov !== 74 || cam.near !== 0.1) { cam.fov = 74; cam.near = 0.1; cam.updateProjectionMatrix(); }
+      this.camPos.copy(cam.position);
+      return;
+    }
+    if (cam.fov !== s.settings.fov || cam.near !== 0.1) { cam.fov = s.settings.fov; cam.near = 0.1; cam.updateProjectionMatrix(); }
     if (mode === "menu") {
       this.cine += dt * 0.12;
       const a = this.hub.yaw + Math.sin(this.cine) * 0.9 + 0.35;
@@ -1210,6 +1402,7 @@ export class Engine {
       perf: { fps: this.fps, ms: this.ms, calls: info.render.calls, tris: info.render.triangles, objects: objects + this.peds.peds.length + this.traffic.vehicles.length, chunks: this.city.loaded, bodies: this.world.bodies.len(), colliders: this.world.colliders.len(), gpu: this.gpuName, webgpu: this.webgpu, worker: this.nav.usingWorker },
     };
     useUI.setState({ tel });
+    this.syncControls();
   }
 
   /** Data for the navigation map */

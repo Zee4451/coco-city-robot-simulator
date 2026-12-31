@@ -7,7 +7,7 @@ export function Btn({ className, tone = "ghost", ...p }: ButtonHTMLAttributes<HT
       {...p}
       onPointerUp={(e) => e.currentTarget.blur()}
       className={cn(
-        "rounded-lg px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-35",
+        "select-none rounded-lg px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 [@media(pointer:coarse)]:min-h-[42px]",
         tone === "primary" && "bg-pink-500 text-white shadow-lg shadow-pink-500/25 hover:bg-pink-400",
         tone === "ghost" && "bg-white/8 text-slate-100 ring-1 ring-white/12 hover:bg-white/16",
         tone === "active" && "bg-cyan-400 text-slate-950",

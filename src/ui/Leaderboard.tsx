@@ -232,29 +232,31 @@ export function Leaderboard({ engine, onClose }: { engine: Engine; onClose?: () 
             </div>
           </div>
         ) : (
-          <table className="w-full border-collapse">
-            <thead>
-              <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                <th className="py-2 pl-2 text-center">#</th>
-                <th className="py-2 pr-2 text-left">Operator</th>
-                <th className="py-2 pr-2 text-right">Score</th>
-                <th className="py-2 pr-2 text-right">Avg ★</th>
-                <th className="py-2 pr-2 text-right">Runs</th>
-                <th className="py-2 pr-2 text-right">On-Time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <OperatorRow key={row.playerId} row={row} />
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[360px] border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pl-2 text-center">#</th>
+                  <th className="py-2 pr-2 text-left">Operator</th>
+                  <th className="py-2 pr-2 text-right">Score</th>
+                  <th className="py-2 pr-2 text-right">Avg ★</th>
+                  <th className="py-2 pr-2 text-right">Runs</th>
+                  <th className="py-2 pr-2 text-right">On-Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <OperatorRow key={row.playerId} row={row} />
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {/* Sticky summary if player is outside the displayed rows */}
         {me && !meInRows && (
-          <div className="sticky bottom-0 border-t border-pink-400/35 bg-slate-950/95 backdrop-blur-md">
-            <table className="w-full border-collapse">
+          <div className="sticky bottom-0 overflow-x-auto border-t border-pink-400/35 bg-slate-950/95 backdrop-blur-md">
+            <table className="w-full min-w-[360px] border-collapse">
               <tbody>
                 <OperatorRow row={{ ...me, isMe: true }} highlight />
               </tbody>

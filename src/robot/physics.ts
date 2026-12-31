@@ -10,7 +10,7 @@ export const BASE_MASS = 40;
 export const MAX_SPEED = 4.5;
 const SPRING = 3300, DAMP = 230, SAG = 0.03;
 
-export interface DriveCommand { v: number; w: number; estop: boolean }
+export interface DriveCommand { v: number; w: number; estop: boolean; override?: boolean; botOff?: boolean }
 
 export class RobotBody {
   body: RAPIER.RigidBody;
@@ -85,12 +85,15 @@ export class RobotBody {
     const com = b.worldCom();
 
     // drivetrain slew limits: heavier cargo accelerates and brakes more slowly
+    const botOff = !!cmd.botOff;
+    const estop = botOff || cmd.estop;
+    const override = !!cmd.override && !botOff;
     const load = BASE_MASS / m;
-    const target = cmd.estop ? 0 : cmd.v;
-    const braking = cmd.estop || Math.abs(target) < Math.abs(this.vCmd) || target * this.vCmd < 0;
-    const rate = (cmd.estop ? 7 : braking ? 3.6 : 2.0 * load) * Math.min(1, traction + 0.1);
+    const target = estop ? 0 : cmd.v;
+    const braking = estop || Math.abs(target) < Math.abs(this.vCmd) || target * this.vCmd < 0;
+    const rate = (estop ? 7 : braking ? 3.6 : 2.0 * load) * Math.min(1, traction + 0.1);
     this.vCmd += Math.max(-rate * dt, Math.min(rate * dt, target - this.vCmd));
-    const wCmd = cmd.estop ? 0 : cmd.w;
+    const wCmd = estop ? 0 : cmd.w;
 
     // grade from terrain under front and rear axles
     this.slope = (elevation(this.pos.x + flat.x, this.pos.z + flat.z) - elevation(this.pos.x - flat.x, this.pos.z - flat.z)) / 2;
@@ -113,7 +116,7 @@ export class RobotBody {
         // traction: per-side target velocity (skid steer)
         const wheelTarget = this.vCmd - side * wCmd * WHEEL_X;
         const contact = pv.dot(flat);
-        const maxF = mu * Math.max(force, m * 2);
+        const maxF = mu * Math.max(force, m * (override ? 4.5 : 2));
         const hold = m * 9.81 * this.slope * 0.25; // grade feed-forward, limited by grip
         const f = Math.max(-maxF, Math.min(maxF, (wheelTarget - contact) * m * 2.4 + hold));
         b.applyImpulseAtPoint({ x: flat.x * f * dt, y: 0, z: flat.z * f * dt }, { x: wp.x, y: com.y, z: wp.z }, true);
@@ -134,12 +137,16 @@ export class RobotBody {
       b.applyImpulse({ x: left.x * dv * m * k, y: 0, z: left.z * dv * m * k }, true);
       // yaw control: scrubbing four tyres costs torque, limited by grip
       const I = m * 0.075;
-      const maxT = mu * m * 9.81 * 0.28;
+      const maxT = mu * m * 9.81 * 0.28 * (override ? 1.5 : 1);
       const torque = THREE.MathUtils.clamp(((wCmd - av.y) * I) / 0.09, -maxT, maxT);
       b.applyTorqueImpulse({ x: 0, y: torque * dt * k, z: 0 }, true);
       // rolling resistance
       const roll = SURF_ROLL[this.surface] * m * 9.81 * dt * 0.35;
       if (Math.abs(vLong) > 0.05 && Math.abs(this.vCmd) < 0.05) b.applyImpulse({ x: -flat.x * Math.sign(vLong) * roll, y: 0, z: -flat.z * Math.sign(vLong) * roll }, true);
+    } else if (override && (Math.abs(this.vCmd) > 0.05 || Math.abs(wCmd) > 0.05)) {
+      const f = THREE.MathUtils.clamp((this.vCmd - vLong) * m * 1.5, -m * 3.5, m * 3.5);
+      b.applyImpulse({ x: flat.x * f * dt, y: 0, z: flat.z * f * dt }, true);
+      b.applyTorqueImpulse({ x: 0, y: THREE.MathUtils.clamp((wCmd - av.y) * m * 0.4, -m * 1.2, m * 1.2) * dt, z: 0 }, true);
     }
     b.applyImpulse({ x: wind.x * dt, y: 0, z: wind.z * dt }, true);
     // anti-tip stabilisation

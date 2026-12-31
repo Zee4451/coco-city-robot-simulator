@@ -74,7 +74,7 @@ export function MapView({ engine, range, follow = true, interactive = false, cla
   return (
     <canvas
       ref={ref}
-      className={`block h-full w-full ${interactive ? "cursor-crosshair" : ""} ${className}`}
+      className={`block h-full w-full touch-none ${interactive ? "cursor-crosshair" : ""} ${className}`}
       onClick={(e) => {
         if (!interactive) return;
         const b = e.currentTarget.getBoundingClientRect(), v = view.current;

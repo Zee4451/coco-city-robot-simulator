@@ -60,7 +60,8 @@ export interface RobotModel {
   lidarSpin: THREE.Object3D;
   food: THREE.Group;
   batteries: THREE.Group;
-  cams: Record<"front" | "rear" | "left" | "right", THREE.PerspectiveCamera>;
+  cams: Record<"front" | "rear" | "left" | "right" | "cargo", THREE.PerspectiveCamera>;
+  setCargoLight: (on: boolean) => void;
   setLivery: (hex: number) => void;
   dispose: () => void;
 }
@@ -121,6 +122,15 @@ export function buildRobot(lights = true): RobotModel {
   add(new THREE.BoxGeometry(0.45, 0.34, 0.6), liner, 0, 0.34, -0.02);
   add(new THREE.BoxGeometry(0.45, 0.2, 0.012), black, 0, 0.27, -0.02);
   add(new THREE.BoxGeometry(0.012, 0.2, 0.6), black, 0, 0.27, -0.02);
+  // interior LED strips mounted flush on the upper side walls (visible with lid closed or open)
+  const cargoLedMat = new THREE.MeshStandardMaterial({ color: 0x2c2e33, emissive: 0xffe0b0, emissiveIntensity: 0, roughness: 0.3 });
+  for (const s of [1, -1]) {
+    const strip = add(new THREE.BoxGeometry(0.008, 0.014, 0.42), cargoLedMat, s * 0.219, 0.485, -0.02);
+    strip.castShadow = false; strip.receiveShadow = false;
+  }
+  const cargoLight = new THREE.PointLight(0xffe6c2, 0, 1.5, 1.4);
+  cargoLight.position.set(0, 0.485, 0.02);
+  if (lights) group.add(cargoLight);
 
   const food = new THREE.Group();
   const bagMat = new THREE.MeshStandardMaterial({ color: 0xc69c6d, roughness: 0.85 });
@@ -236,7 +246,16 @@ export function buildRobot(lights = true): RobotModel {
     return c2;
   };
   // three.js cameras look down -Z, so the forward camera is yawed by PI
-  const cams = { front: cam(0, 0.56, 0.42, Math.PI, 72), rear: cam(0, 0.56, -0.42, 0, 72), left: cam(0.33, 0.56, 0.1, -Math.PI / 2, 82), right: cam(-0.33, 0.56, 0.1, Math.PI / 2, 82) };
+  // cargo camera sits at the top-front interior corner looking down-back across both compartments (lid closed or open)
+  const cargoCam = new THREE.PerspectiveCamera(92, 16 / 9, 0.03, 20);
+  cargoCam.position.set(0, 0.495, 0.258);
+  cargoCam.rotation.set(-Math.atan2(0.495 - 0.28, 0.258 - -0.06), 0, 0, "YXZ");
+  group.add(cargoCam);
+  const cams = { front: cam(0, 0.56, 0.42, Math.PI, 72), rear: cam(0, 0.56, -0.42, 0, 72), left: cam(0.33, 0.56, 0.1, -Math.PI / 2, 82), right: cam(-0.33, 0.56, 0.1, Math.PI / 2, 82), cargo: cargoCam };
+  const setCargoLight = (on: boolean) => {
+    cargoLight.intensity = on ? 2.2 : 0;
+    cargoLedMat.emissiveIntensity = on ? 2.5 : 0;
+  };
   let livery = 0xe3268f;
   const setLivery = (hex: number) => {
     if (hex === livery) return;
@@ -265,5 +284,5 @@ export function buildRobot(lights = true): RobotModel {
     for (const m of mats) m.dispose();
     for (const t of texs) t.dispose();
   };
-  return { group, lid, wheels, ring, headlight, head, tail, lidarSpin, food, batteries, cams, setLivery, dispose };
+  return { group, lid, wheels, ring, headlight, head, tail, lidarSpin, food, batteries, cams, setCargoLight, setLivery, dispose };
 }

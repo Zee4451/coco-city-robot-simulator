@@ -84,17 +84,17 @@ export function Dashboard({ engine }: { engine: Engine }) {
   const t = useUI((s) => s.tel), alerts = useUI((s) => s.alerts), cargo = useUI((s) => s.cargo), perf = useUI((s) => s.settings.perf);
   if (!t) return null;
   return (
-    <div className="absolute inset-0 overflow-auto bg-slate-950 p-3 text-slate-100">
-      <header className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="mr-auto"><div className="text-lg font-black">Coco<span className="text-pink-400">Ops</span> · Remote Operations</div><div className="text-[11px] text-slate-400">Downtown Santa Monica fleet · simulation</div></div>
-        <div className="flex gap-1">{(["manual", "assisted", "autonomous"] as const).map((m) => <Btn key={m} tone={t.mode === m ? "active" : "ghost"} className="text-xs capitalize" onClick={() => engine.setDriveMode(m)}>{m === "manual" ? "Take manual control" : m}</Btn>)}</div>
-        <Btn className="text-xs" onClick={() => engine.toggleLights()}>Lights {t.lights ? "on" : "off"}</Btn>
-        <Btn className="text-xs" onClick={() => engine.toggleLidar()}>3D LiDAR</Btn>
-        <Btn className="text-xs" disabled={!engine.atHub() || Math.abs(t.speed) >= 0.2} onClick={() => engine.swapBattery()}>Swap battery</Btn>
-        <Btn className="text-xs" disabled={!engine.atHub()} onClick={() => engine.maintenance()}>Maintenance</Btn>
-        <Btn className="text-xs" onClick={() => engine.routeToCharger()}>Route to charger</Btn>
-        <Btn tone="danger" className="text-xs" onClick={() => engine.recover()}>Call recovery</Btn>
-        <Btn tone="primary" onClick={() => useUI.setState({ panel: "none" })}>Back to drive ✕</Btn>
+    <div className="absolute inset-0 overflow-auto bg-slate-950 p-2 text-slate-100 sm:p-3">
+      <header className="mb-2 flex flex-wrap items-center gap-1.5 sm:mb-3 sm:gap-2">
+        <div className="mr-auto min-w-[180px]"><div className="text-base font-black sm:text-lg">Coco<span className="text-pink-400">Ops</span> · Remote Operations</div><div className="text-[11px] text-slate-400">Downtown Santa Monica fleet · simulation</div></div>
+        <div className="flex flex-wrap gap-1">{(["manual", "assisted", "autonomous"] as const).map((m) => <Btn key={m} tone={t.mode === m ? "active" : "ghost"} className="px-2 py-1 text-xs capitalize sm:px-3 sm:py-2" onClick={() => engine.setDriveMode(m)}>{m === "manual" ? "Manual" : m}</Btn>)}</div>
+        <Btn className="px-2 py-1 text-xs sm:px-3 sm:py-2" onClick={() => engine.toggleLights()}>Lights {t.lights ? "on" : "off"}</Btn>
+        <Btn className="px-2 py-1 text-xs sm:px-3 sm:py-2" onClick={() => engine.toggleLidar()}>3D LiDAR</Btn>
+        <Btn className="px-2 py-1 text-xs sm:px-3 sm:py-2" disabled={!engine.atHub() || Math.abs(t.speed) >= 0.2} onClick={() => engine.swapBattery()}>Swap battery</Btn>
+        <Btn className="px-2 py-1 text-xs sm:px-3 sm:py-2" disabled={!engine.atHub()} onClick={() => engine.maintenance()}>Maintenance</Btn>
+        <Btn className="px-2 py-1 text-xs sm:px-3 sm:py-2" onClick={() => engine.routeToCharger()}>Charger</Btn>
+        <Btn tone="danger" className="px-2 py-1 text-xs sm:px-3 sm:py-2" onClick={() => engine.recover()}>Recovery</Btn>
+        <Btn tone="primary" className="px-2.5 py-1 text-xs sm:px-3 sm:py-2 sm:text-sm" onClick={() => useUI.setState({ panel: "none" })}>Back ✕</Btn>
       </header>
       <div className="grid gap-3 md:grid-cols-[210px_minmax(0,1fr)_230px] xl:grid-cols-[250px_minmax(0,1fr)_290px]">
         <Card title="Live telemetry"><Telem t={t} /></Card>
@@ -102,7 +102,7 @@ export function Dashboard({ engine }: { engine: Engine }) {
           <Card title="Camera feeds (robot-mounted, live render)">
             <div className="mt-2 grid grid-cols-2 gap-2 xl:grid-cols-4">{(["front", "rear", "left", "right"] as const).map((n) => <Feed key={n} engine={engine} name={n} />)}</div>
           </Card>
-          <Card title="Navigation map · click to set destination" className="h-[46vh] min-h-72">
+          <Card title="Navigation map · click to set destination" className="h-[46vh] min-h-48 sm:min-h-72">
             <div className="mt-2 min-h-0 flex-1 overflow-hidden rounded-lg"><MapView engine={engine} range={170} interactive /></div>
             <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-slate-400"><span className="text-cyan-300">━ planned</span><span>━ completed</span><span className="text-orange-400">┅ abandoned route</span><span className="text-red-400">■ blocked cells</span><span className="text-orange-400">● obstacles</span><span className="text-yellow-200">● people</span><span className="text-emerald-300">● chargers</span></div>
           </Card>

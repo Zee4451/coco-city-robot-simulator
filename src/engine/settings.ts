@@ -1,4 +1,6 @@
 export type Quality = "low" | "medium" | "high" | "ultra";
+export type ControlMode = "auto" | "touch" | "xbox" | "keyboard";
+export type TouchSteerStyle = "joystick" | "buttons";
 
 export interface Profile {
   scale: number; maxDpr: number; shadows: number; radius: number; peds: number; cars: number;
@@ -45,6 +47,15 @@ export interface Settings {
   uiScale: number;
   perf: boolean;
   livery: number;
+  controlMode: ControlMode;
+  touchSteerStyle: TouchSteerStyle;
+  steerSensitivity: number;
+  stickDeadzone: number;
+  invertSteer: boolean;
+  touchScale: number;
+  touchOpacity: number;
+  haptics: boolean;
+  hideKbHelpOnTouch: boolean;
   keys: Record<Action, string>;
 }
 
@@ -67,13 +78,55 @@ export function detectQuality(): Quality {
 
 const KEY = "cococity.settings.v1";
 
+const CONTROL_MODES: readonly ControlMode[] = ["auto", "touch", "xbox", "keyboard"];
+const STEER_STYLES: readonly TouchSteerStyle[] = ["joystick", "buttons"];
+const clamp = (v: unknown, min: number, max: number, fallback: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+
 export function loadSettings(): Settings {
-  const base: Settings = { quality: detectQuality(), renderScale: 1, resolution: 0, fpsLimit: 0, volume: 0.6, sensitivity: 1, fov: 62, uiScale: 1, perf: false, livery: 0xe3268f, keys: { ...defaultKeys } };
+  const base: Settings = {
+    quality: detectQuality(),
+    renderScale: 1,
+    resolution: 0,
+    fpsLimit: 0,
+    volume: 0.6,
+    sensitivity: 1,
+    fov: 62,
+    uiScale: 1,
+    perf: false,
+    livery: 0xe3268f,
+    controlMode: "auto",
+    touchSteerStyle: "joystick",
+    steerSensitivity: 1.0,
+    stickDeadzone: 0.14,
+    invertSteer: false,
+    touchScale: 1.0,
+    touchOpacity: 0.85,
+    haptics: true,
+    hideKbHelpOnTouch: true,
+    keys: { ...defaultKeys },
+  };
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(KEY) || "{}");
     const s = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Partial<Settings>) : {};
     const quality = typeof s.quality === "string" && Object.prototype.hasOwnProperty.call(PROFILES, s.quality) ? (s.quality as Quality) : base.quality;
-    return { ...base, ...s, quality, keys: { ...base.keys, ...(s.keys && typeof s.keys === "object" ? s.keys : {}) } };
+    const controlMode = typeof s.controlMode === "string" && CONTROL_MODES.includes(s.controlMode as ControlMode) ? (s.controlMode as ControlMode) : base.controlMode;
+    const touchSteerStyle = typeof s.touchSteerStyle === "string" && STEER_STYLES.includes(s.touchSteerStyle as TouchSteerStyle) ? (s.touchSteerStyle as TouchSteerStyle) : base.touchSteerStyle;
+    return {
+      ...base,
+      ...s,
+      quality,
+      controlMode,
+      touchSteerStyle,
+      steerSensitivity: clamp(s.steerSensitivity, 0.3, 2.5, base.steerSensitivity),
+      stickDeadzone: clamp(s.stickDeadzone, 0.05, 0.3, base.stickDeadzone),
+      invertSteer: typeof s.invertSteer === "boolean" ? s.invertSteer : base.invertSteer,
+      touchScale: clamp(s.touchScale, 0.8, 1.3, base.touchScale),
+      touchOpacity: clamp(s.touchOpacity, 0.3, 1.0, base.touchOpacity),
+      haptics: typeof s.haptics === "boolean" ? s.haptics : base.haptics,
+      hideKbHelpOnTouch: typeof s.hideKbHelpOnTouch === "boolean" ? s.hideKbHelpOnTouch : base.hideKbHelpOnTouch,
+      keys: { ...base.keys, ...(s.keys && typeof s.keys === "object" ? s.keys : {}) },
+    };
   } catch {
     return base;
   }

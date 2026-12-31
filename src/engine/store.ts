@@ -21,6 +21,23 @@ export interface Telemetry {
   perf: { fps: number; ms: number; calls: number; tris: number; objects: number; chunks: number; bodies: number; colliders: number; gpu: string; webgpu: boolean; worker: boolean };
 }
 
+export interface ControlsUIState {
+  padConnected: boolean;
+  padName: string;
+  isTouchDevice: boolean;
+  touchActive: boolean;
+  speedCap: number;
+  botOff: boolean;
+  parcelCam: boolean;
+  overrideActive: boolean;
+  lightsOn: boolean;
+}
+
+export function detectTouchDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  return !!window.matchMedia?.("(pointer: coarse)").matches || (navigator.maxTouchPoints ?? 0) > 0;
+}
+
 export interface UIState {
   screen: Screen;
   progress: number;
@@ -34,6 +51,7 @@ export interface UIState {
   alerts: Alert[];
   panel: "none" | "dashboard" | "map";
   fpp: boolean;
+  controls: ControlsUIState;
   leaderboard: LeaderboardUIState;
   settings: Settings;
   save: Save;
@@ -43,9 +61,23 @@ export interface UIState {
   challenge: { id: string; status: "active" | "won" | "lost" } | null;
 }
 
+const initialSettings = loadSettings();
+const initialTouch = detectTouchDevice();
+
 export const useUI = create<UIState>(() => ({
   screen: "loading", progress: 0, loadingText: "Starting…", error: "", mode: "free", tel: null, mission: null,
   cargo: { locked: true, open: false, loaded: false }, result: null, alerts: [], panel: "none", fpp: false,
+  controls: {
+    padConnected: false,
+    padName: "",
+    isTouchDevice: initialTouch,
+    touchActive: initialSettings.controlMode === "touch" || (initialSettings.controlMode === "auto" && initialTouch),
+    speedCap: 4.5,
+    botOff: false,
+    parcelCam: false,
+    overrideActive: false,
+    lightsOn: false,
+  },
   leaderboard: loadInitialLeaderboardUI(),
-  settings: loadSettings(), save: loadSave(), time: "afternoon", weather: "clear", training: 0, challenge: null,
+  settings: initialSettings, save: loadSave(), time: "afternoon", weather: "clear", training: 0, challenge: null,
 }));
