@@ -1,0 +1,48 @@
+import { create } from "zustand";
+import { loadSettings, loadSave, type Settings, type Save } from "./settings";
+import type { Cargo, Mission, Result } from "../gameplay/missions";
+import type { TimeOfDay, Weather } from "../world/environment";
+
+export type Screen = "loading" | "menu" | "playing" | "paused";
+export type GameMode = "free" | "shift" | "training" | "observe" | "challenge";
+export type DriveMode = "manual" | "assisted" | "autonomous";
+export interface Alert { id: number; msg: string; level: "info" | "warn" | "error"; at: number }
+
+export interface Telemetry {
+  speed: number; battery: number; range: number; power: number; health: number; lat: number; lon: number; heading: number;
+  distance: number; mode: DriveMode; state: string; cargoKg: number; surface: string; charging: boolean; connectivity: number; latency: number;
+  destination: string; destDist: number; bearingRel: number; eta: number; lights: boolean; grounded: number; simTime: number;
+  imu: { ax: number; yawRate: number; roll: number; pitch: number }; odom: number;
+  sensors: Record<string, string>;
+  detections: { kind: string; d: number; a: number }[];
+  frontClearance?: number;
+  prompt: string; atHub: boolean; speedLimit: number; camera: string;
+  perf: { fps: number; ms: number; calls: number; tris: number; objects: number; chunks: number; bodies: number; colliders: number; gpu: string; webgpu: boolean; worker: boolean };
+}
+
+export interface UIState {
+  screen: Screen;
+  progress: number;
+  loadingText: string;
+  error: string;
+  mode: GameMode;
+  tel: Telemetry | null;
+  mission: Mission | null;
+  cargo: Cargo;
+  result: Result | null;
+  alerts: Alert[];
+  panel: "none" | "dashboard" | "map";
+  fpp: boolean;
+  settings: Settings;
+  save: Save;
+  time: TimeOfDay;
+  weather: Weather;
+  training: number;
+  challenge: { id: string; status: "active" | "won" | "lost" } | null;
+}
+
+export const useUI = create<UIState>(() => ({
+  screen: "loading", progress: 0, loadingText: "Starting…", error: "", mode: "free", tel: null, mission: null,
+  cargo: { locked: true, open: false, loaded: false }, result: null, alerts: [], panel: "none", fpp: false,
+  settings: loadSettings(), save: loadSave(), time: "afternoon", weather: "clear", training: 0, challenge: null,
+}));

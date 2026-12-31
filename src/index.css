@@ -1,0 +1,4 @@
+@import "tailwindcss";
+
+html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #020617; }
+body { font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif; color-scheme: dark; }
