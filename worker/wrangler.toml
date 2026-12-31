@@ -1,0 +1,8 @@
+name = "coco-city-leaderboard"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "coco-city-leaderboard"
+database_id = "8753ff7b-9b30-400e-b172-2bd9f6b5972e"

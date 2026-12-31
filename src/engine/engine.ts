@@ -25,6 +25,7 @@ import { CHALLENGES, makeMission, score, type CargoAction, type Challenge } from
 import { AudioSystem } from "./audio";
 import { FPP_LAYOUT, type FppRect } from "./fppLayout";
 import { Input } from "./input";
+import { LeaderboardClient } from "./leaderboard";
 import { PROFILES, storeSave, storeSettings, freshSave, type Action, type Profile, type Quality, type Settings } from "./settings";
 import { useUI, type DriveMode, type GameMode, type Telemetry } from "./store";
 
@@ -53,6 +54,7 @@ export class Engine {
   peds!: Pedestrians;
   private input!: Input;
   audio = new AudioSystem();
+  leaderboard!: LeaderboardClient;
   places = { restaurants: [] as Place[], customers: [] as Place[] };
   hub = { x: 0, z: 0, yaw: 0 };
   chargers: Pt[] = [];
@@ -116,6 +118,7 @@ export class Engine {
     this.bootedQuality = settings.quality;
     this.profile = PROFILES[settings.quality];
     this.distance = useUI.getState().save.distance;
+    this.leaderboard = new LeaderboardClient((leaderboard) => useUI.setState({ leaderboard }), settings.livery);
     await step(0.05, "Initialising physics engine");
     await RAPIER.init();
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -198,6 +201,7 @@ export class Engine {
     await step(1, "Ready");
     if (this.disposed) return;
     useUI.setState({ screen: "menu" });
+    void this.leaderboard.sync();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -560,6 +564,21 @@ export class Engine {
   private finishMission() {
     const s = useUI.getState(), m = s.mission!;
     const r = score(m);
+    const runPayload = {
+      mode: s.mode,
+      challengeId: s.challenge?.id ?? null,
+      restaurant: r.restaurant,
+      customer: r.customer,
+      distance: m.distance,
+      elapsed: r.time,
+      limit: m.limit,
+      condition: r.condition,
+      collisions: r.collisions,
+      rating: r.rating,
+      pay: r.pay,
+      tip: r.tip,
+      onTime: r.onTime,
+    };
     const save = { ...s.save, earnings: s.save.earnings + r.pay + r.tip, deliveries: s.save.deliveries + 1, history: [{ restaurant: r.restaurant, customer: r.customer, rating: r.rating, pay: r.pay + r.tip, time: r.time }, ...s.save.history].slice(0, 20) };
     let challenge = s.challenge;
     if (challenge?.status === "active") {
@@ -574,6 +593,7 @@ export class Engine {
     this.audio.sfx("success");
     this.alert("Delivery completed");
     this.persist();
+    void this.leaderboard.recordRun(runPayload);
   }
 
   /** Context-sensitive interaction shared by the E key, gamepad and on-screen prompt */
@@ -697,6 +717,7 @@ export class Engine {
     storeSettings(s);
     this.audio.setVolume(s.volume);
     this.model.setLivery(s.livery);
+    this.leaderboard?.updateLivery(s.livery);
     this.camera.fov = s.fov;
     this.resize();
   }
@@ -1218,6 +1239,7 @@ export class Engine {
     document.removeEventListener("visibilitychange", this.visibility);
     this.input?.dispose();
     this.audio.dispose();
+    this.leaderboard?.dispose();
     this.nav?.dispose();
     this.composer?.dispose();
     this.renderer?.dispose();

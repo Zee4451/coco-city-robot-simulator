@@ -54,9 +54,11 @@ function Lidar({ engine }: { engine: Engine }) {
 }
 
 function Telem({ t }: { t: Telemetry }) {
+  const lb = useUI((s) => s.leaderboard);
   return (
     <>
       <Stat k="Robot ID" v="COCO2-SM-0427" />
+      {lb.rank != null && <Stat k="Toppers Rank" v={<span className="text-amber-300">#{lb.rank} / {lb.totalPlayers}</span>} />}
       <Stat k="Operational state" v={<span className="capitalize text-cyan-300">{t.state}</span>} />
       <Stat k="Driving mode" v={<span className="capitalize">{t.mode}</span>} />
       <Stat k="Speed" v={`${Math.abs(t.speed).toFixed(2)} m/s`} />

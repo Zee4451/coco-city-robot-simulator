@@ -3,6 +3,7 @@ import type { Engine } from "../engine/engine";
 import { useUI, type GameMode } from "../engine/store";
 import { CHALLENGES } from "../gameplay/missions";
 import { Controls, SettingsPanel } from "./Settings";
+import { Leaderboard } from "./Leaderboard";
 import { Btn, Label, Panel } from "./common";
 import { LIVERIES } from "../engine/settings";
 
@@ -15,7 +16,7 @@ const MODES: [GameMode, string, string][] = [
 
 export function Menu({ engine }: { engine: Engine }) {
   const save = useUI((s) => s.save), quality = useUI((s) => s.settings.quality), livery = useUI((s) => s.settings.livery);
-  const [tab, setTab] = useState<"none" | "challenges" | "settings" | "controls">("none");
+  const [tab, setTab] = useState<"none" | "challenges" | "toppers" | "settings" | "controls">("none");
   const toggle = (t: typeof tab) => setTab(tab === t ? "none" : t);
 
   return (
@@ -40,8 +41,9 @@ export function Menu({ engine }: { engine: Engine }) {
               </button>
             ))}
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Btn onClick={() => toggle("challenges")}>Challenges</Btn>
+            <Btn onClick={() => toggle("toppers")}>Toppers</Btn>
             <Btn onClick={() => toggle("settings")}>Settings</Btn>
             <Btn onClick={() => toggle("controls")}>Controls</Btn>
           </div>
@@ -66,6 +68,7 @@ export function Menu({ engine }: { engine: Engine }) {
                 ))}
               </div>
             )}
+            {tab === "toppers" && <Leaderboard engine={engine} onClose={() => setTab("none")} />}
             {tab === "settings" && <SettingsPanel engine={engine} />}
             {tab === "controls" && <Controls />}
           </Panel>

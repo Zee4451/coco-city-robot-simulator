@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { loadSettings, loadSave, type Settings, type Save } from "./settings";
+import { loadInitialLeaderboardUI, type LeaderboardUIState } from "./leaderboard";
 import type { Cargo, Mission, Result } from "../gameplay/missions";
 import type { TimeOfDay, Weather } from "../world/environment";
 
@@ -33,6 +34,7 @@ export interface UIState {
   alerts: Alert[];
   panel: "none" | "dashboard" | "map";
   fpp: boolean;
+  leaderboard: LeaderboardUIState;
   settings: Settings;
   save: Save;
   time: TimeOfDay;
@@ -44,5 +46,6 @@ export interface UIState {
 export const useUI = create<UIState>(() => ({
   screen: "loading", progress: 0, loadingText: "Starting…", error: "", mode: "free", tel: null, mission: null,
   cargo: { locked: true, open: false, loaded: false }, result: null, alerts: [], panel: "none", fpp: false,
+  leaderboard: loadInitialLeaderboardUI(),
   settings: loadSettings(), save: loadSave(), time: "afternoon", weather: "clear", training: 0, challenge: null,
 }));
