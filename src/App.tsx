@@ -6,6 +6,7 @@ import { Hud } from "./ui/Hud";
 import { Dashboard } from "./ui/Dashboard";
 import { MapView } from "./ui/MapView";
 import { Btn, Panel } from "./ui/common";
+import { PasswordGate } from "./ui/PasswordGate";
 
 class Boundary extends Component<{ children: ReactNode }, { error: string }> {
   state = { error: "" };
@@ -88,5 +89,5 @@ function Game() {
 }
 
 export default function App() {
-  return <Boundary><Game /></Boundary>;
+  return <Boundary><PasswordGate><Game /></PasswordGate></Boundary>;
 }
