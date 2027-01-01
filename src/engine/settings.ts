@@ -61,18 +61,20 @@ export interface Settings {
 
 const defaultKeys = Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v[1]])) as Record<Action, string>;
 
-export function detectQuality(): Quality {
+export function detectQuality(probeGpu = true): Quality {
   const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 8;
   const cores = navigator.hardwareConcurrency ?? 4;
   if (mem <= 4 || cores <= 4) return "low";
   // integrated or software GPUs with modest CPUs start on Low; raise it in Settings if the frame rate allows
-  try {
-    const gl = document.createElement("canvas").getContext("webgl2");
-    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
-    const gpu = String(gl && ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "");
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    if (/swiftshader|llvmpipe|(intel.*(uhd|hd) graphics)/i.test(gpu) && cores <= 8) return "low";
-  } catch { /* detection is best effort */ }
+  if (probeGpu) {
+    try {
+      const gl = document.createElement("canvas").getContext("webgl2");
+      const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+      const gpu = String(gl && ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "");
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      if (/swiftshader|llvmpipe|(intel.*(uhd|hd) graphics)/i.test(gpu) && cores <= 8) return "low";
+    } catch { /* detection is best effort */ }
+  }
   return cores >= 12 ? "high" : "medium";
 }
 
@@ -85,7 +87,7 @@ const clamp = (v: unknown, min: number, max: number, fallback: number) =>
 
 export function loadSettings(): Settings {
   const base: Settings = {
-    quality: detectQuality(),
+    quality: "medium",
     renderScale: 1,
     resolution: 0,
     fpsLimit: 0,
@@ -109,7 +111,8 @@ export function loadSettings(): Settings {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(KEY) || "{}");
     const s = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Partial<Settings>) : {};
-    const quality = typeof s.quality === "string" && Object.prototype.hasOwnProperty.call(PROFILES, s.quality) ? (s.quality as Quality) : base.quality;
+    // Avoid creating a throwaway WebGL2 context during module import (while auth gates are shown).
+    const quality = typeof s.quality === "string" && Object.prototype.hasOwnProperty.call(PROFILES, s.quality) ? (s.quality as Quality) : detectQuality(false);
     const controlMode = typeof s.controlMode === "string" && CONTROL_MODES.includes(s.controlMode as ControlMode) ? (s.controlMode as ControlMode) : base.controlMode;
     const touchSteerStyle = typeof s.touchSteerStyle === "string" && STEER_STYLES.includes(s.touchSteerStyle as TouchSteerStyle) ? (s.touchSteerStyle as TouchSteerStyle) : base.touchSteerStyle;
     return {

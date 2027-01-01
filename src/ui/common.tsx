@@ -18,8 +18,16 @@ export function Btn({ className, tone = "ghost", ...p }: ButtonHTMLAttributes<HT
   );
 }
 
-export const Panel = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <div className={cn("rounded-2xl bg-slate-950/78 p-4 text-slate-100 ring-1 ring-white/10 backdrop-blur-md", className)}>{children}</div>
+export const Panel = ({ children, className, noBlur = false }: { children: ReactNode; className?: string; noBlur?: boolean }) => (
+  <div
+    className={cn(
+      "rounded-2xl p-4 text-slate-100 ring-1 ring-white/10",
+      noBlur ? "bg-slate-900/95" : "bg-slate-950/78 backdrop-blur-md",
+      className,
+    )}
+  >
+    {children}
+  </div>
 );
 
 export const Label = ({ children }: { children: ReactNode }) => <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">{children}</div>;
