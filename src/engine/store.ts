@@ -7,6 +7,7 @@ import type { TimeOfDay, Weather } from "../world/environment";
 export type Screen = "loading" | "menu" | "playing" | "paused";
 export type GameMode = "free" | "shift" | "training" | "observe" | "challenge";
 export type DriveMode = "manual" | "assisted" | "autonomous";
+export type ViewMode = "normal" | "zoom" | "parcel" | "rear";
 export interface Alert { id: number; msg: string; level: "info" | "warn" | "error"; at: number }
 
 export interface Telemetry {
@@ -17,6 +18,7 @@ export interface Telemetry {
   sensors: Record<string, string>;
   detections: { kind: string; d: number; a: number }[];
   frontClearance?: number;
+  rearClearance?: number;
   prompt: string; atHub: boolean; speedLimit: number; camera: string;
   perf: { fps: number; ms: number; calls: number; tris: number; objects: number; chunks: number; bodies: number; colliders: number; gpu: string; webgpu: boolean; worker: boolean };
 }
@@ -28,6 +30,7 @@ export interface ControlsUIState {
   touchActive: boolean;
   speedCap: number;
   botOff: boolean;
+  viewMode: ViewMode;
   parcelCam: boolean;
   overrideActive: boolean;
   lightsOn: boolean;
@@ -74,6 +77,7 @@ export const useUI = create<UIState>(() => ({
     touchActive: initialSettings.controlMode === "touch" || (initialSettings.controlMode === "auto" && initialTouch),
     speedCap: 4.5,
     botOff: false,
+    viewMode: "normal",
     parcelCam: false,
     overrideActive: false,
     lightsOn: false,

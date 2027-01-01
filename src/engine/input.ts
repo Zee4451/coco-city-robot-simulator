@@ -1,7 +1,6 @@
 import { ACTIONS, type Action, type Settings } from "./settings";
 
 const HOLD_OVERRIDE_SEC = 0.22;
-const TAP_WINDOW_SEC = 0.32;
 const TRIGGER_DEADZONE = 0.05;
 const SPEED_CAP_RATE = 2.2;
 
@@ -29,8 +28,10 @@ export class Input {
   onLights: (on: boolean) => void = () => {};
   onSpeedCapDelta: (delta: number) => void = () => {};
   onZoom: (delta: number) => void = () => {};
-  onParcelCam: (on: boolean) => void = () => {};
+  onStepViewForward: () => void = () => {};
+  onStepViewBack: () => void = () => {};
   onToggleFpp: () => void = () => {};
+  onOverrideChange: (on: boolean) => void = () => {};
   onPadChange: (connected: boolean, name: string) => void = () => {};
 
   orbitYaw = 0;
@@ -49,14 +50,15 @@ export class Input {
 
   private aHoldT = 0;
   private aWasPressed = false;
-  private leftTaps = 0;
-  private leftTapT = 0;
-  private rightTaps = 0;
-  private rightTapT = 0;
   private drag = false;
   private cleanup: (() => void)[] = [];
 
-  constructor(el: HTMLElement, private settings: () => Settings, private active: () => boolean) {
+  constructor(
+    el: HTMLElement,
+    private settings: () => Settings,
+    private active: () => boolean,
+    private isPlaying: () => boolean = active,
+  ) {
     const on = <K extends keyof (WindowEventMap & DocumentEventMap)>(t: Window | HTMLElement | Document, k: K, f: (e: never) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
       this.cleanup.push(() => t.removeEventListener(k, f as EventListener, o));
@@ -66,9 +68,15 @@ export class Input {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       if (e.code === "Escape") { this.onAction("pause"); return; }
-      if (!this.active()) return;
       const keys = this.settings().keys;
       const hit = (Object.keys(ACTIONS) as Action[]).find((a) => keys[a] === e.code);
+      if (hit === "map" || hit === "dashboard" || hit === "perf") {
+        if (!this.isPlaying()) return;
+        e.preventDefault();
+        if (!e.repeat) this.onAction(hit);
+        return;
+      }
+      if (!this.active()) return;
       if (hit || e.code.startsWith("Arrow")) e.preventDefault();
       this.down.add(e.code);
       if (hit && !e.repeat) this.onAction(hit);
@@ -78,14 +86,14 @@ export class Input {
     on(document, "visibilitychange", () => { if (document.hidden) this.resetAll(); });
     on(window, "gamepadconnected", () => this.refreshPadState());
     on(window, "gamepaddisconnected", () => {
+      const wasOverride = this.padOverride;
       this.padPrev = [];
       this.aHoldT = 0;
       this.aWasPressed = false;
       this.padOverride = false;
       this.padThrottle = 0;
       this.padSteer = 0;
-      this.leftTaps = this.rightTaps = 0;
-      this.leftTapT = this.rightTapT = 0;
+      if (wasOverride) this.onOverrideChange(false);
       this.refreshPadState();
     });
     on(el, "pointerdown", () => (this.drag = true));
@@ -105,15 +113,15 @@ export class Input {
   }
 
   private resetAll() {
+    const wasOverride = this.padOverride;
     this.down.clear();
     this.padPrev = [];
     this.aHoldT = 0;
     this.aWasPressed = false;
     this.padOverride = false;
-    this.leftTaps = this.rightTaps = 0;
-    this.leftTapT = this.rightTapT = 0;
     this.drag = false;
     this.clearTouch();
+    if (wasOverride) this.onOverrideChange(false);
   }
 
   setTouchThrottle(v: number) {
@@ -169,17 +177,7 @@ export class Input {
     }
   }
 
-  private flushDpad(side: "left" | "right") {
-    const count = side === "left" ? this.leftTaps : this.rightTaps;
-    if (side === "left") { this.leftTaps = 0; this.leftTapT = 0; }
-    else { this.rightTaps = 0; this.rightTapT = 0; }
-    if (!this.active() || count <= 0) return;
-    if (count === 1) this.onZoom(side === "left" ? -0.22 : 0.22);
-    else if (count === 2) this.onParcelCam(side === "left");
-    else this.onToggleFpp();
-  }
-
-  /** Standard Xbox mapping with multi-tap D-pad, Hold-A override, LS-Y throttle & RS-X steering */
+  /** Standard Xbox mapping: instant D-pad view stepping, R3 FPP toggle, Hold-A override, LS-Y throttle & RS-X steering */
   pollGamepad(dt: number) {
     const pad = this.findPad();
     const connected = !!pad;
@@ -193,18 +191,11 @@ export class Input {
     this.padThrottle = 0;
     this.padSteer = 0;
 
-    // Resolve pending D-pad multi-tap windows even if pad goes idle
-    if (this.leftTaps > 0) {
-      this.leftTapT -= dt;
-      if (this.leftTapT <= 0) this.flushDpad("left");
-    }
-    if (this.rightTaps > 0) {
-      this.rightTapT -= dt;
-      if (this.rightTapT <= 0) this.flushDpad("right");
-    }
-
     if (!pad) {
-      this.padOverride = false;
+      if (this.padOverride) {
+        this.padOverride = false;
+        this.onOverrideChange(false);
+      }
       this.aHoldT = 0;
       this.aWasPressed = false;
       return;
@@ -212,6 +203,7 @@ export class Input {
 
     const s = this.settings();
     const active = this.active();
+    const playing = this.isPlaying();
     const padEnabled = s.controlMode !== "keyboard";
 
     const rising = (i: number) => {
@@ -221,16 +213,19 @@ export class Input {
       return hit;
     };
 
-    // Pause / dashboard buttons work even when paused (START resumes!)
+    // Pause / dashboard buttons work even when paused or in an overlay (START resumes, BACK toggles dashboard!)
     const startHit = rising(9);
     const backHit = rising(8);
     if (startHit) this.onAction("pause");
-    if (backHit && active) this.onAction("dashboard");
+    if (backHit && playing) this.onAction("dashboard");
 
     if (!padEnabled || !active) {
       // Keep prev button state fresh so nothing misfires when returning to gameplay.
-      for (const i of [0, 1, 2, 3, 4, 5, 12, 13, 14, 15]) this.padPrev[i] = !!pad.buttons[i]?.pressed;
-      this.padOverride = false;
+      for (const i of [0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15]) this.padPrev[i] = !!pad.buttons[i]?.pressed;
+      if (this.padOverride) {
+        this.padOverride = false;
+        this.onOverrideChange(false);
+      }
       this.aHoldT = 0;
       this.aWasPressed = false;
       return;
@@ -257,16 +252,24 @@ export class Input {
     if (rising(2)) this.onToggleLid();
     if (rising(3)) this.onHorn();
 
+    // RS Click (R3): toggle FPP / TPP view
+    if (rising(11)) this.onToggleFpp();
+
     // A: tap = close lid or interact; hold (>= 220ms) = override
     const aPressed = !!pad.buttons[0]?.pressed;
     this.padPrev[0] = aPressed;
     if (aPressed) {
       this.aHoldT += dt;
-      if (this.aHoldT >= HOLD_OVERRIDE_SEC) this.padOverride = true;
+      if (this.aHoldT >= HOLD_OVERRIDE_SEC && !this.padOverride) {
+        this.padOverride = true;
+        this.onOverrideChange(true);
+      }
     } else if (this.aWasPressed) {
+      const wasOverride = this.padOverride;
       if (this.aHoldT < HOLD_OVERRIDE_SEC) this.onCloseLidOrInteract();
       this.aHoldT = 0;
       this.padOverride = false;
+      if (wasOverride) this.onOverrideChange(false);
     }
     this.aWasPressed = aPressed;
 
@@ -274,17 +277,9 @@ export class Input {
     if (rising(12)) this.onLights(true);
     if (rising(13)) this.onLights(false);
 
-    // D-pad left/right: 1-tap zoom, 2-tap parcel cam, 3-tap toggle FPP
-    if (rising(14)) {
-      this.leftTaps++;
-      this.leftTapT = TAP_WINDOW_SEC;
-      if (this.leftTaps >= 3) this.flushDpad("left");
-    }
-    if (rising(15)) {
-      this.rightTaps++;
-      this.rightTapT = TAP_WINDOW_SEC;
-      if (this.rightTaps >= 3) this.flushDpad("right");
-    }
+    // D-pad left/right: instant step cycle (normal -> zoom -> parcel -> rear, clamped both ends)
+    if (rising(14)) this.onStepViewForward();
+    if (rising(15)) this.onStepViewBack();
   }
 
   padButton(i: number) {

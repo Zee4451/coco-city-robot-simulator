@@ -27,10 +27,11 @@ import { getFppLayout, type FppRect } from "./fppLayout";
 import { Input } from "./input";
 import { LeaderboardClient } from "./leaderboard";
 import { PROFILES, storeSave, storeSettings, freshSave, type Action, type Profile, type Quality, type Settings } from "./settings";
-import { detectTouchDevice, useUI, type DriveMode, type GameMode, type Telemetry } from "./store";
+import { detectTouchDevice, useUI, type DriveMode, type GameMode, type Telemetry, type ViewMode } from "./store";
 
 const DT = 1 / 60;
 const CAMERAS = ["chase", "close", "front camera", "overhead", "cinematic"] as const;
+const VIEW_MODES: readonly ViewMode[] = ["normal", "zoom", "parcel", "rear"];
 export interface Obstacle { kind: PropKind; x: number; z: number; mesh: THREE.Mesh; col: RAPIER.Collider | null; challenge: boolean }
 
 export class Engine {
@@ -68,9 +69,11 @@ export class Engine {
   fpp = false;
   speedCap = MAX_SPEED;
   botOff = false;
+  viewMode: ViewMode = "normal";
   parcelCam = false;
   private isTouchDevice = detectTouchDevice();
   private fppSize = new THREE.Vector2();
+  private lastCapAlertAt = -10;
   private lidOpen = 0;
   private swapT = 0;
   private charging = false;
@@ -165,7 +168,7 @@ export class Engine {
     this.env.set(useUI.getState().time, useUI.getState().weather, this.city);
 
     await step(0.72, "Assembling your Coco robot");
-    this.model = buildRobot(!this.profile.simple);
+    this.model = buildRobot(!this.profile.simple, true);
     this.scene.add(this.model.group, this.blob, this.chargeFx);
     const fx = new THREE.MeshBasicMaterial({ color: 0x2bff9a, transparent: true, opacity: 0.8, depthWrite: false });
     for (let i = 0; i < 3; i++) this.chargeFx.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.012, 6, 36).rotateX(Math.PI / 2), fx));
@@ -196,7 +199,12 @@ export class Engine {
       this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.28, 0.45, 0.92));
       this.composer.addPass(new OutputPass());
     }
-    this.input = new Input(canvas, () => useUI.getState().settings, () => useUI.getState().screen === "playing");
+    this.input = new Input(
+      canvas,
+      () => useUI.getState().settings,
+      () => useUI.getState().screen === "playing" && useUI.getState().panel === "none",
+      () => useUI.getState().screen === "playing",
+    );
     this.input.onAction = (a) => this.action(a);
     this.input.onToggleBotOff = () => this.toggleBotOff();
     this.input.onHorn = () => this.triggerHorn();
@@ -205,8 +213,10 @@ export class Engine {
     this.input.onLights = (on) => this.setLights(on);
     this.input.onSpeedCapDelta = (delta) => this.adjustSpeedCap(delta);
     this.input.onZoom = (delta) => this.zoomBy(delta);
-    this.input.onParcelCam = (on) => this.setParcelCam(on);
+    this.input.onStepViewForward = () => this.stepViewForward();
+    this.input.onStepViewBack = () => this.stepViewBack();
     this.input.onToggleFpp = () => this.toggleFpp();
+    this.input.onOverrideChange = () => this.syncControls();
     this.input.onPadChange = (connected, name) => {
       this.syncControls();
       if (connected && useUI.getState().screen === "playing") this.alert(`Controller connected: ${name || "Gamepad"}`);
@@ -390,6 +400,7 @@ export class Engine {
     this.camMode = 0;
     this.fpp = false;
     this.botOff = false;
+    this.viewMode = "normal";
     this.parcelCam = false;
     this.mapNavDone = false;
     this.input.clearTouch();
@@ -430,6 +441,7 @@ export class Engine {
     this.driveMode = "manual";
     this.fpp = false;
     this.botOff = false;
+    this.viewMode = "normal";
     this.parcelCam = false;
     this.input.clearTouch();
     this.marker.visible = false;
@@ -477,7 +489,8 @@ export class Engine {
       touchActive: this.isTouchActive(s.settings),
       speedCap: Math.round(this.speedCap * 100) / 100,
       botOff: this.botOff,
-      parcelCam: this.parcelCam,
+      viewMode: this.viewMode,
+      parcelCam: this.viewMode === "parcel",
       overrideActive: !!(this.input?.padOverride || this.input?.touchOverride),
       lightsOn: this.lights,
     };
@@ -489,6 +502,7 @@ export class Engine {
       cur.touchActive === next.touchActive &&
       cur.speedCap === next.speedCap &&
       cur.botOff === next.botOff &&
+      cur.viewMode === next.viewMode &&
       cur.parcelCam === next.parcelCam &&
       cur.overrideActive === next.overrideActive &&
       cur.lightsOn === next.lightsOn
@@ -539,6 +553,13 @@ export class Engine {
     if (Math.abs(next - this.speedCap) < 0.005) return;
     this.speedCap = next;
     this.syncControls();
+    const s = useUI.getState();
+    if (s.screen === "playing" && this.simTime - this.lastCapAlertAt > 0.35) {
+      this.lastCapAlertAt = this.simTime;
+      const msg = `Speed cap: ${next.toFixed(1)} m/s`;
+      const filtered = s.alerts.filter((a) => !a.msg.startsWith("Speed cap:")).slice(-30);
+      useUI.setState({ alerts: [...filtered, { id: ++this.alertId, msg, level: "info", at: this.simTime }] });
+    }
   }
 
   adjustSpeedCap(delta: number) {
@@ -558,22 +579,43 @@ export class Engine {
     this.setBotOff(!this.botOff);
   }
 
-  setParcelCam(on: boolean) {
-    const next = on && useUI.getState().screen === "playing";
-    if (next && this.fpp) {
-      this.fpp = false;
-      useUI.setState({ fpp: false });
+  setViewMode(m: ViewMode) {
+    const next: ViewMode = useUI.getState().screen === "playing" ? m : "normal";
+    if (this.viewMode === next) return;
+    this.viewMode = next;
+    this.parcelCam = next === "parcel";
+    const s = useUI.getState();
+    this.model.setCargoLight(this.parcelCam || s.cargo.open);
+    if (s.screen === "playing") {
+      this.audio.sfx("step");
+      this.haptic(20);
+      const label =
+        next === "zoom" ? "Zoom 2.5× · Traffic light"
+        : next === "parcel" ? `Cargo bay · ${s.cargo.loaded ? "Loaded" : "Empty"}`
+        : next === "rear" ? "Back camera · Reverse"
+        : "Normal view";
+      const filtered = s.alerts.filter((a) => !/^(Zoom 2\.5×|Cargo bay|Back camera|Normal view)/.test(a.msg)).slice(-30);
+      useUI.setState({ alerts: [...filtered, { id: ++this.alertId, msg: label, level: "info", at: this.simTime }] });
     }
-    if (this.parcelCam === next) return;
-    this.parcelCam = next;
-    this.model.setCargoLight(next || useUI.getState().cargo.open);
-    this.audio.sfx("step");
-    this.haptic(20);
     this.syncControls();
   }
 
+  stepViewForward() {
+    const idx = VIEW_MODES.indexOf(this.viewMode);
+    if (idx < VIEW_MODES.length - 1) this.setViewMode(VIEW_MODES[idx + 1]);
+  }
+
+  stepViewBack() {
+    const idx = VIEW_MODES.indexOf(this.viewMode);
+    if (idx > 0) this.setViewMode(VIEW_MODES[idx - 1]);
+  }
+
+  setParcelCam(on: boolean) {
+    this.setViewMode(on ? "parcel" : "normal");
+  }
+
   toggleParcelCam() {
-    this.setParcelCam(!this.parcelCam);
+    this.setViewMode(this.viewMode === "parcel" ? "normal" : "parcel");
   }
 
   triggerHorn() {
@@ -582,7 +624,11 @@ export class Engine {
   }
 
   zoomBy(delta: number) {
-    this.input.zoom = THREE.MathUtils.clamp(this.input.zoom + delta, 0.55, 2.4);
+    const next = THREE.MathUtils.clamp(this.input.zoom + delta, 0.55, 2.4);
+    this.input.zoom = next;
+    if (this.viewMode === "zoom" && delta > 0 && next >= 1.0) {
+      this.setViewMode("normal");
+    }
   }
 
   haptic(ms = 25) {
@@ -600,7 +646,6 @@ export class Engine {
 
   setFpp(on: boolean) {
     const next = on && useUI.getState().screen === "playing";
-    if (next && this.parcelCam) this.parcelCam = false;
     if (next === this.fpp && useUI.getState().fpp === next) {
       this.syncControls();
       return;
@@ -846,7 +891,11 @@ export class Engine {
       if (s.result) { useUI.setState({ result: null }); this.offer(); return; }
       this.context()?.run();
     }
-    if (a === "camera") { this.camMode = (this.camMode + 1) % CAMERAS.length; this.input.orbitYaw = this.input.orbitPitch = 0; }
+    if (a === "camera") {
+      this.camMode = (this.camMode + 1) % CAMERAS.length;
+      this.input.orbitYaw = this.input.orbitPitch = 0;
+      if (this.viewMode === "parcel" || this.viewMode === "rear") this.setViewMode("normal");
+    }
     if (a === "fpp" && s.panel === "none") this.toggleFpp();
     if (a === "lights") this.toggleLights();
     if (a === "map") useUI.setState({ panel: s.panel === "map" ? "none" : "map" });
@@ -1145,7 +1194,7 @@ export class Engine {
     m.tail.color.setHex(this.botOff ? 0x220406 : braking ? 0xff2020 : this.lights ? 0xaa1018 : 0x55080c);
     m.head.color.setHex(this.lights && !this.botOff ? 0xffffff : 0x9aa0a8);
     m.headlight.intensity = this.lights && !this.botOff ? 26 : 0;
-    m.setCargoLight(this.parcelCam || s.cargo.open);
+    m.setCargoLight(this.viewMode === "parcel" || s.cargo.open);
 
     this.blob.position.set(this.renderPos.x, heightAt(this.renderPos.x, this.renderPos.z) + 0.02, this.renderPos.z);
     this.blob.rotation.y = r.yaw;
@@ -1153,7 +1202,7 @@ export class Engine {
     this.chargeFx.position.copy(this.renderPos);
     this.chargeFx.children.forEach((c, i) => { const k = (this.simTime * 0.6 + i / 3) % 1; c.position.y = k * 0.75; c.scale.setScalar(1.1 - k * 0.45); });
     const dash = s.panel === "dashboard" && s.screen === "playing";
-    const fppActive = this.fpp && !this.parcelCam && !this.headless && s.screen === "playing" && s.panel === "none";
+    const fppActive = this.fpp && !this.headless && s.screen === "playing" && s.panel === "none";
     this.updateCamera(dt);
     this.city.update(this.renderPos.x, this.renderPos.z, 1);
     this.city.updateSignals(this.simTime);
@@ -1181,7 +1230,11 @@ export class Engine {
     const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
     this.renderer.autoClear = false;
     this.renderer.setScissorTest(true);
-    const renderPane = (cam: THREE.PerspectiveCamera, r: FppRect, fov?: number, yawOffset = 0) => {
+    const renderPane = (
+      cam: THREE.PerspectiveCamera,
+      r: FppRect,
+      opts: { fov?: number; yawOffset?: number; pitch?: number; near?: number } = {},
+    ) => {
       const vx = Math.round(r.x * W);
       const vw = Math.round((r.x + r.w) * W) - vx;
       const top = Math.round(r.y * H);
@@ -1191,28 +1244,54 @@ export class Engine {
       if (vw <= 0 || vh <= 0) return;
       const prevAspect = cam.aspect;
       const prevFov = cam.fov;
+      const prevNear = cam.near;
       const prevYaw = cam.rotation.y;
+      const prevPitch = cam.rotation.x;
       cam.aspect = vw / vh;
-      if (fov !== undefined) cam.fov = fov;
+      if (opts.fov !== undefined) cam.fov = opts.fov;
+      if (opts.near !== undefined) cam.near = opts.near;
       cam.updateProjectionMatrix();
-      if (yawOffset) { cam.rotation.y = prevYaw + yawOffset; cam.updateMatrixWorld(); }
+      if (opts.yawOffset) cam.rotation.y = prevYaw + opts.yawOffset;
+      if (opts.pitch !== undefined) cam.rotation.x = opts.pitch;
+      if (opts.yawOffset || opts.pitch !== undefined) cam.updateMatrixWorld();
       this.renderer.setViewport(vx, vy, vw, vh);
       this.renderer.setScissor(vx, vy, vw, vh);
       this.renderer.clear(true, true, true);
       this.renderer.render(this.scene, cam);
-      if (yawOffset) { cam.rotation.y = prevYaw; cam.updateMatrixWorld(); }
+      if (opts.yawOffset || opts.pitch !== undefined) {
+        cam.rotation.y = prevYaw;
+        cam.rotation.x = prevPitch;
+        cam.updateMatrixWorld();
+      }
       cam.fov = prevFov;
+      cam.near = prevNear;
       cam.aspect = prevAspect;
       cam.updateProjectionMatrix();
     };
     // Widen FPP FOV and toe side cameras forward for seamless panoramic wrap without affecting Dashboard feeds.
     const layout = getFppLayout(W, H);
-    renderPane(this.model.cams.left, layout.left, 96, -0.5);
+    renderPane(this.model.cams.left, layout.left, { fov: 96, yawOffset: -0.5 });
     // Reuse the shadow map computed for the first pane across the remaining three cameras.
     this.renderer.shadowMap.autoUpdate = false;
-    renderPane(this.model.cams.front, layout.center, 80);
-    renderPane(this.model.cams.right, layout.right, 96, 0.5);
-    renderPane(this.model.cams.rear, layout.back, 72);
+    if (this.viewMode === "zoom") {
+      // Optical telephoto zoom aimed slightly upward (+0.06 rad / +3.4°) for overhead traffic lights.
+      renderPane(this.model.cams.front, layout.center, { fov: 32, pitch: 0.06 });
+      renderPane(this.model.cams.right, layout.right, { fov: 96, yawOffset: 0.5 });
+      renderPane(this.model.cams.rear, layout.back, { fov: 72 });
+    } else if (this.viewMode === "parcel") {
+      renderPane(this.model.cams.cargo, layout.center, { fov: 92, near: 0.03 });
+      renderPane(this.model.cams.right, layout.right, { fov: 96, yawOffset: 0.5 });
+      renderPane(this.model.cams.rear, layout.back, { fov: 72 });
+    } else if (this.viewMode === "rear") {
+      // Dedicated reverse-parking swap: Rear pitched steeper (-0.22 rad) in center, Front in PiP.
+      renderPane(this.model.cams.rear, layout.center, { fov: 82, pitch: -0.22 });
+      renderPane(this.model.cams.right, layout.right, { fov: 96, yawOffset: 0.5 });
+      renderPane(this.model.cams.front, layout.back, { fov: 72 });
+    } else {
+      renderPane(this.model.cams.front, layout.center, { fov: 80 });
+      renderPane(this.model.cams.right, layout.right, { fov: 96, yawOffset: 0.5 });
+      renderPane(this.model.cams.rear, layout.back, { fov: 72 });
+    }
     this.renderer.shadowMap.autoUpdate = prevShadowAuto;
     this.renderer.autoClear = prevAutoClear;
     this.renderer.setScissorTest(prevScissorTest);
@@ -1252,7 +1331,7 @@ export class Engine {
     let mode: (typeof CAMERAS)[number] | "menu" = CAMERAS[this.camMode];
     if (s.screen === "menu" || s.screen === "loading") mode = "menu";
     const oy = this.input.orbitYaw, op = this.input.orbitPitch, z = this.input.zoom;
-    if (s.screen === "playing" && this.parcelCam) {
+    if (s.screen === "playing" && this.viewMode === "parcel") {
       this.model.group.updateMatrixWorld(true);
       const cc = this.model.cams.cargo;
       cc.getWorldPosition(cam.position);
@@ -1262,6 +1341,48 @@ export class Engine {
         cam.near = cc.near;
         cam.updateProjectionMatrix();
       }
+      this.camPos.copy(cam.position);
+      return;
+    }
+    if (s.screen === "playing" && this.viewMode === "rear") {
+      this.model.group.updateMatrixWorld(true);
+      const rc = this.model.cams.rear;
+      const prevRx = rc.rotation.x;
+      rc.rotation.x = -0.22;
+      rc.updateMatrixWorld();
+      rc.getWorldPosition(cam.position);
+      rc.getWorldQuaternion(cam.quaternion);
+      rc.rotation.x = prevRx;
+      rc.updateMatrixWorld();
+      if (cam.fov !== 82 || cam.near !== rc.near) {
+        cam.fov = 82;
+        cam.near = rc.near;
+        cam.updateProjectionMatrix();
+      }
+      this.camPos.copy(cam.position);
+      return;
+    }
+    if (s.screen === "playing" && this.viewMode === "zoom") {
+      if (mode === "front camera") {
+        this.model.group.updateMatrixWorld(true);
+        const fc = this.model.cams.front;
+        const prevRx = fc.rotation.x;
+        fc.rotation.x = 0.06;
+        fc.updateMatrixWorld();
+        fc.getWorldPosition(cam.position);
+        fc.getWorldQuaternion(cam.quaternion);
+        fc.rotation.x = prevRx;
+        fc.updateMatrixWorld();
+        if (cam.fov !== 32 || cam.near !== 0.1) { cam.fov = 32; cam.near = 0.1; cam.updateProjectionMatrix(); }
+        this.camPos.copy(cam.position);
+        return;
+      }
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(this.renderQuat);
+      const up = new THREE.Vector3(0, 1, 0);
+      cam.position.copy(p).addScaledVector(fwd, 0.5).addScaledVector(up, 0.85);
+      const target = p.clone().addScaledVector(fwd, 20).addScaledVector(up, 3.5);
+      cam.lookAt(target);
+      if (cam.fov !== 34 || cam.near !== 0.1) { cam.fov = 34; cam.near = 0.1; cam.updateProjectionMatrix(); }
       this.camPos.copy(cam.position);
       return;
     }
@@ -1398,6 +1519,7 @@ export class Engine {
       destination, destDist, bearingRel, eta: destDist / Math.max(1.2, Math.abs(r.speed)), lights: this.lights, grounded: r.grounded, simTime: this.simTime,
       imu: { ...this.sensors.imu }, odom: this.sensors.odom, sensors: { ...this.sensors.health }, detections,
       frontClearance: this.sensors.clearance(0, 0.38).d,
+      rearClearance: this.sensors.clearance(Math.PI, 0.38).d,
       atHub: this.atHub(), prompt: this.context()?.label ?? "", speedLimit: this.speedLimit(), camera: CAMERAS[this.camMode],
       perf: { fps: this.fps, ms: this.ms, calls: info.render.calls, tris: info.render.triangles, objects: objects + this.peds.peds.length + this.traffic.vehicles.length, chunks: this.city.loaded, bodies: this.world.bodies.len(), colliders: this.world.colliders.len(), gpu: this.gpuName, webgpu: this.webgpu, worker: this.nav.usingWorker },
     };

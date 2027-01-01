@@ -3,7 +3,7 @@ import type { Engine } from "../engine/engine";
 import { useUI } from "../engine/store";
 import { STAGE_TEXT } from "../gameplay/missions";
 import { MapView } from "./MapView";
-import { FppOverlay } from "./FppOverlay";
+import { FppOverlay, ParkingGuides } from "./FppOverlay";
 import { TouchControls } from "./TouchControls";
 import { Btn, Label, Panel, fmtTime, keyName } from "./common";
 
@@ -183,6 +183,16 @@ export function Hud({ engine }: { engine: Engine }) {
   const batt = Math.round(t.battery * 100);
 
   const touchMode = controls.touchActive;
+  const viewMode = controls.viewMode ?? (controls.parcelCam ? "parcel" : "normal");
+  const viewLabel =
+    viewMode === "zoom"
+      ? "zoom 2.5×"
+      : viewMode === "parcel"
+        ? "cargo bay"
+        : viewMode === "rear"
+          ? "reverse cam"
+          : t.camera;
+  const interactBadge = controls.padConnected ? "A" : touchMode ? "Tap" : keyName(k.interact);
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none text-white">
@@ -201,15 +211,37 @@ export function Hud({ engine }: { engine: Engine }) {
         </>
       ) : touchMode ? (
         <>
-          {t.camera === "front camera" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
+          {t.camera === "front camera" && viewMode === "normal" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
+          {viewMode === "rear" && (
+            <ParkingGuides
+              dist={t.rearClearance}
+              className="inset-x-0 bottom-2 mx-auto h-[34vh] w-[min(86vw,520px)]"
+            />
+          )}
           <TouchControls engine={engine} />
           <div className="absolute left-1/2 top-14 flex max-w-[82vw] -translate-x-1/2 flex-col items-center gap-1.5 text-center">
-            {controls.parcelCam && (
+            {viewMode === "zoom" && (
               <button
-                onClick={() => engine.setParcelCam(false)}
-                className="pointer-events-auto rounded-full bg-cyan-500/85 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
+                onClick={() => engine.setViewMode("normal")}
+                className="pointer-events-auto rounded-full bg-cyan-400/90 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
               >
-                PARCEL CAM · Tap to exit
+                ZOOM 2.5× · Tap to exit
+              </button>
+            )}
+            {viewMode === "parcel" && (
+              <button
+                onClick={() => engine.setViewMode("normal")}
+                className="pointer-events-auto rounded-full bg-amber-300/95 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
+              >
+                CARGO BAY · {cargo.loaded ? "LOADED" : "EMPTY"} · Tap to exit
+              </button>
+            )}
+            {viewMode === "rear" && (
+              <button
+                onClick={() => engine.setViewMode("normal")}
+                className="pointer-events-auto rounded-full bg-rose-500/95 px-3 py-1 text-xs font-bold text-white shadow-lg"
+              >
+                BACK CAMERA (REVERSE) · Tap to exit
               </button>
             )}
             <Alerts />
@@ -222,7 +254,13 @@ export function Hud({ engine }: { engine: Engine }) {
         </>
       ) : (
         <>
-          {t.camera === "front camera" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
+          {t.camera === "front camera" && viewMode === "normal" && weather.includes("rain") && <div className="absolute inset-0 opacity-70" style={{ backgroundImage: "radial-gradient(circle at 30% 40%, rgba(220,235,255,.35) 0 6px, transparent 9px), radial-gradient(circle at 70% 25%, rgba(220,235,255,.3) 0 10px, transparent 14px), radial-gradient(circle at 55% 70%, rgba(220,235,255,.25) 0 4px, transparent 7px)", backgroundSize: "310px 270px, 430px 380px, 190px 230px" }} />}
+          {viewMode === "rear" && (
+            <ParkingGuides
+              dist={t.rearClearance}
+              className="inset-x-0 bottom-0 mx-auto h-[36vh] w-[min(92vw,720px)]"
+            />
+          )}
           <div className="absolute left-4 top-4 hidden flex-col items-start gap-2 sm:flex">
             <MissionCard engine={engine} />
             {mode === "training" && (
@@ -254,12 +292,28 @@ export function Hud({ engine }: { engine: Engine }) {
                   OVERRIDE ACTIVE
                 </div>
               )}
-              {controls.parcelCam && (
+              {viewMode === "zoom" && (
                 <button
-                  onClick={() => engine.setParcelCam(false)}
+                  onClick={() => engine.setViewMode("normal")}
                   className="pointer-events-auto rounded-full bg-cyan-400 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
                 >
-                  PARCEL CAM · 2× → to exit
+                  ZOOM 2.5× · ← / → to switch
+                </button>
+              )}
+              {viewMode === "parcel" && (
+                <button
+                  onClick={() => engine.setViewMode("normal")}
+                  className="pointer-events-auto rounded-full bg-amber-300 px-3 py-1 text-xs font-bold text-slate-950 shadow-lg"
+                >
+                  CARGO BAY · {cargo.loaded ? "LOADED" : "EMPTY"} · ← / → to switch
+                </button>
+              )}
+              {viewMode === "rear" && (
+                <button
+                  onClick={() => engine.setViewMode("normal")}
+                  className="pointer-events-auto rounded-full bg-rose-500 px-3 py-1 text-xs font-bold text-white shadow-lg"
+                >
+                  BACK CAMERA (REVERSE) · → to exit
                 </button>
               )}
               {controls.speedCap < 4.49 && (
@@ -285,7 +339,7 @@ export function Hud({ engine }: { engine: Engine }) {
                   Xbox
                 </div>
               )}
-              <div className="rounded-full bg-slate-950/75 px-3 py-1 text-xs capitalize">{time} · {weather} · {t.camera}</div>
+              <div className="rounded-full bg-slate-950/75 px-3 py-1 text-xs capitalize">{time} · {weather} · {viewLabel}</div>
             </div>
             <div className="pointer-events-auto flex flex-wrap justify-end gap-1">
               <Btn className="bg-slate-950/75 text-xs" title="Controls help" aria-label="Toggle controls help" onClick={toggleHelp}>?</Btn>
@@ -339,7 +393,7 @@ export function Hud({ engine }: { engine: Engine }) {
       {t.prompt && !result && panel === "none" && (
         <div className={`absolute left-1/2 -translate-x-1/2 ${touchMode ? "bottom-24 z-20" : fpp ? "bottom-8" : "bottom-32"}`}>
           <button onClick={() => engine.interact()} className={`pointer-events-auto flex items-center gap-3 whitespace-nowrap rounded-full bg-slate-950/85 py-2 pl-2 pr-5 text-sm font-bold ring-1 ring-pink-400/60 ${touchMode ? "min-h-[44px]" : ""}`}>
-            <kbd className="rounded-full bg-pink-500 px-3 py-1">{keyName(k.interact)}</kbd>{t.prompt}
+            <kbd className="rounded-full bg-pink-500 px-3 py-1">{interactBadge}</kbd>{t.prompt}
           </button>
         </div>
       )}

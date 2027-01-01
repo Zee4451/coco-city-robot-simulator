@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Engine } from "../engine/engine";
 import { getFppLayout, type FppRect } from "../engine/fppLayout";
 import { useUI } from "../engine/store";
@@ -16,34 +16,88 @@ const rectStyle = (r: FppRect): CSSProperties => ({
   height: `${r.h * 100}%`,
 });
 
+export function ParkingGuides({ dist, className = "" }: { dist?: number; className?: string }) {
+  const valid = typeof dist === "number" && Number.isFinite(dist);
+  const danger = valid && dist < 0.8;
+  const warn = valid && dist >= 0.8 && dist <= 1.5;
+  const showDist = valid && dist < 12;
+
+  return (
+    <div className={cn("pointer-events-none absolute", className)}>
+      <svg
+        viewBox="0 0 400 180"
+        preserveAspectRatio="none"
+        className="h-full w-full opacity-85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]"
+      >
+        {/* Subtle centerline tick */}
+        <line x1="200" y1="54" x2="200" y2="174" stroke="rgba(255,255,255,0.28)" strokeWidth="2" strokeDasharray="6 8" />
+
+        {/* Far zone (> 1.5 m) - green */}
+        <line x1="115" y1="52" x2="90" y2="96" stroke="#34d399" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="285" y1="52" x2="310" y2="96" stroke="#34d399" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="115" y1="52" x2="285" y2="52" stroke="#34d399" strokeWidth="2.5" strokeDasharray="10 8" />
+
+        {/* Mid zone (0.8..1.5 m) - amber */}
+        <line x1="90" y1="96" x2="62" y2="138" stroke="#fbbf24" strokeWidth="4" strokeLinecap="round" />
+        <line x1="310" y1="96" x2="338" y2="138" stroke="#fbbf24" strokeWidth="4" strokeLinecap="round" />
+        <line x1="90" y1="96" x2="310" y2="96" stroke="#fbbf24" strokeWidth="3" strokeDasharray="12 6" />
+
+        {/* Near danger zone (< 0.8 m) - red */}
+        <line x1="62" y1="138" x2="34" y2="175" stroke="#f87171" strokeWidth="5" strokeLinecap="round" />
+        <line x1="338" y1="138" x2="366" y2="175" stroke="#f87171" strokeWidth="5" strokeLinecap="round" />
+        <line x1="62" y1="138" x2="338" y2="138" stroke="#f87171" strokeWidth="3.5" />
+      </svg>
+
+      <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold shadow-lg ring-1 backdrop-blur-sm",
+            danger
+              ? "animate-pulse bg-red-600/95 text-white ring-red-200/70"
+              : warn
+                ? "bg-amber-400/95 text-slate-950 ring-amber-200/70"
+                : "bg-slate-950/80 text-emerald-300 ring-emerald-400/35",
+          )}
+        >
+          {danger ? `STOP · ${dist!.toFixed(1)} m` : showDist ? `Rear: ${dist!.toFixed(1)} m` : "Rear: Clear"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function CameraFrame({
   rect,
   label,
   highlight = false,
+  borderClass,
+  dotClass,
   labelOffsetClass = "left-3 top-3",
+  badgeExtra,
 }: {
   rect: FppRect;
   label: string;
   highlight?: boolean;
+  borderClass?: string;
+  dotClass?: string;
   labelOffsetClass?: string;
+  badgeExtra?: ReactNode;
 }) {
   return (
     <div className="pointer-events-none absolute overflow-hidden" style={rectStyle(rect)}>
       <div
         className={cn(
           "absolute inset-[2px] rounded-2xl",
-          highlight ? "border-2 border-white/38" : "border border-white/20",
+          borderClass ?? (highlight ? "border-2 border-white/38" : "border border-white/20"),
         )}
         style={{ boxShadow: `0 0 0 28px ${BEZEL_COLOR}` }}
       />
-      <div
-        className={cn(
-          "absolute flex items-center gap-1.5 rounded-full bg-slate-950/70 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-100 ring-1 ring-white/15 backdrop-blur-sm sm:px-2.5 sm:text-[10px] sm:tracking-[0.14em]",
-          labelOffsetClass,
-        )}
-      >
-        <span className={cn("h-1.5 w-1.5 rounded-full", highlight ? "bg-cyan-300" : "bg-emerald-400/90")} />
-        {label}
+      <div className={cn("absolute flex flex-wrap items-center gap-1.5", labelOffsetClass)}>
+        <div className="flex items-center gap-1.5 rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-100 ring-1 ring-white/15 backdrop-blur-sm sm:px-2.5 sm:text-[10px] sm:tracking-[0.14em]">
+          <span className={cn("h-1.5 w-1.5 rounded-full", dotClass ?? (highlight ? "bg-cyan-300" : "bg-emerald-400/90"))} />
+          {label}
+        </div>
+        {badgeExtra}
       </div>
     </div>
   );
@@ -51,6 +105,7 @@ function CameraFrame({
 
 export function FppOverlay({ engine }: { engine: Engine }) {
   const t = useUI((s) => s.tel);
+  const cargo = useUI((s) => s.cargo);
   const k = useUI((s) => s.settings.keys);
   const weather = useUI((s) => s.weather);
   const controls = useUI((s) => s.controls);
@@ -73,6 +128,7 @@ export function FppOverlay({ engine }: { engine: Engine }) {
   const isPortrait = vp.h > vp.w;
   const speedKmh = Math.abs(t?.speed ?? 0) * 3.6;
   const compactLandscape = !isPortrait && vp.w < 960;
+  const viewMode = controls.viewMode ?? (controls.parcelCam ? "parcel" : "normal");
 
   const nearestDet = (t?.detections ?? []).reduce<{ kind: string; d: number; a: number } | null>(
     (best, det) => (det && det.d <= DETECT_RANGE_M && (!best || det.d < best.d) ? det : best),
@@ -101,6 +157,50 @@ export function FppOverlay({ engine }: { engine: Engine }) {
 
   const fppKey = keyName(k.fpp ?? "KeyP");
   const dashKey = keyName(k.dashboard);
+
+  const centerLabel =
+    viewMode === "parcel"
+      ? isPortrait ? "Cargo Bay" : "Cargo Bay · Interior"
+      : viewMode === "rear"
+        ? isPortrait ? "Back (Reverse)" : "Back Camera (Reverse)"
+        : isPortrait ? "Center" : "Center Camera";
+
+  const centerDot =
+    viewMode === "rear"
+      ? "bg-rose-400"
+      : viewMode === "parcel"
+        ? "bg-amber-300"
+        : "bg-cyan-300";
+
+  const centerBorder =
+    viewMode === "rear"
+      ? "border-2 border-rose-400/65"
+      : viewMode === "parcel"
+        ? "border-2 border-amber-300/55"
+        : viewMode === "zoom"
+          ? "border-2 border-cyan-300/65"
+          : "border-2 border-white/38";
+
+  const centerExtra =
+    viewMode === "zoom" ? (
+      <span className="rounded-full bg-cyan-400/90 px-2 py-0.5 font-mono text-[9px] font-black uppercase tracking-wider text-slate-950 shadow-sm sm:text-[10px]">
+        ZOOM 2.5×
+      </span>
+    ) : viewMode === "parcel" ? (
+      <span
+        className={cn(
+          "rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-sm sm:text-[10px]",
+          cargo.loaded
+            ? "bg-emerald-400/90 text-slate-950"
+            : "bg-slate-800/90 text-slate-300 ring-1 ring-white/20",
+        )}
+      >
+        {cargo.loaded ? "Loaded" : "Empty"}
+      </span>
+    ) : null;
+
+  const pipLabel = viewMode === "rear" ? (isPortrait ? "Front" : "Front Camera") : isPortrait ? "Back" : "Back Camera";
+  const pipDot = viewMode === "rear" ? "bg-cyan-300" : "bg-rose-400";
 
   const speedBar = (
     <div
@@ -195,9 +295,12 @@ export function FppOverlay({ engine }: { engine: Engine }) {
       />
       <CameraFrame
         rect={layout.center}
-        label={isPortrait ? "Center" : "Center Camera"}
+        label={centerLabel}
         highlight
-        labelOffsetClass={controls.touchActive && isPortrait ? "left-3 top-12" : "left-3 top-3"}
+        borderClass={centerBorder}
+        dotClass={centerDot}
+        badgeExtra={centerExtra}
+        labelOffsetClass={controls.touchActive && isPortrait ? "left-3 top-12 max-w-[56vw]" : "left-3 top-3"}
       />
       <CameraFrame
         rect={layout.right}
@@ -213,7 +316,38 @@ export function FppOverlay({ engine }: { engine: Engine }) {
         }
       />
 
-      {/* Outer drop shadow for the floating Back Camera PiP */}
+      {/* Subtle crosshair inside Center pane when optical Traffic-Light Zoom is active */}
+      {viewMode === "zoom" && (
+        <div
+          className="pointer-events-none absolute flex items-center justify-center"
+          style={rectStyle(layout.center)}
+        >
+          <div className="relative h-7 w-7 opacity-60">
+            <span className="absolute left-1/2 top-0 h-2 w-px -translate-x-1/2 bg-cyan-300" />
+            <span className="absolute bottom-0 left-1/2 h-2 w-px -translate-x-1/2 bg-cyan-300" />
+            <span className="absolute left-0 top-1/2 h-px w-2 -translate-y-1/2 bg-cyan-300" />
+            <span className="absolute right-0 top-1/2 h-px w-2 -translate-y-1/2 bg-cyan-300" />
+            <span className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-200" />
+          </div>
+        </div>
+      )}
+
+      {/* Reverse parking guide lines inside Center pane when Back Camera is swapped in */}
+      {viewMode === "rear" && (
+        <div className="pointer-events-none absolute overflow-hidden" style={rectStyle(layout.center)}>
+          <ParkingGuides
+            dist={t?.rearClearance}
+            className={cn(
+              "inset-x-4",
+              isPortrait
+                ? controls.touchActive ? "bottom-14 h-[38%]" : "bottom-2 h-[42%]"
+                : "bottom-2 h-[34%]",
+            )}
+          />
+        </div>
+      )}
+
+      {/* Outer drop shadow for the floating PiP (Back or Front when reversed) */}
       <div
         className="pointer-events-none absolute rounded-2xl"
         style={{
@@ -222,7 +356,7 @@ export function FppOverlay({ engine }: { engine: Engine }) {
         }}
       />
 
-      {/* Floating Back Camera PiP bezel + rounded corner mask */}
+      {/* Floating PiP bezel + rounded corner mask */}
       <div className="pointer-events-none absolute overflow-hidden" style={rectStyle(layout.back)}>
         <div
           className="absolute inset-0 rounded-2xl border-[2px] border-[#0a0e16]"
@@ -231,8 +365,8 @@ export function FppOverlay({ engine }: { engine: Engine }) {
           }}
         />
         <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-slate-100 ring-1 ring-white/15 backdrop-blur-sm">
-          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-          {isPortrait ? "Back" : "Back Camera"}
+          <span className={cn("h-1.5 w-1.5 rounded-full", pipDot)} />
+          {pipLabel}
         </div>
       </div>
 

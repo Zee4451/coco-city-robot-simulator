@@ -15,8 +15,9 @@ const XBOX_MAP: [string, string][] = [
   ["B", "Toggle auto-pilot"],
   ["A", "Tap: close / interact · Hold: override"],
   ["D-Pad ↑ / ↓", "Lights ON / OFF"],
-  ["D-Pad ←", "1× zoom in · 2× parcel cam · 3× FPP"],
-  ["D-Pad →", "1× zoom out · 2× exit parcel · 3× FPP"],
+  ["D-Pad ←", "Step view: Zoom → Cargo Bay → Back Camera (Reverse)"],
+  ["D-Pad →", "Step view back: Back → Cargo → Zoom → Normal"],
+  ["RS Click (R3)", "Toggle FPP / TPP view"],
   ["START / BACK", "Pause / Operations dashboard"],
 ];
 
@@ -50,6 +51,9 @@ function XboxDiagramCard() {
           </div>
         ))}
       </div>
+      <p className="mt-2 text-[10px] leading-snug text-slate-400">
+        Zoom is optical telephoto for traffic lights · Cargo Bay works on/off delivery with interior light · Back Camera swaps to center with parking guide lines.
+      </p>
     </div>
   );
 }

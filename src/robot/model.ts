@@ -66,7 +66,7 @@ export interface RobotModel {
   dispose: () => void;
 }
 
-export function buildRobot(lights = true): RobotModel {
+export function buildRobot(lights = true, cargoBayLight = lights): RobotModel {
   const group = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.15 });
   const lidMat = new THREE.MeshPhysicalMaterial({ color: 0xe3268f, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08 });
@@ -130,7 +130,7 @@ export function buildRobot(lights = true): RobotModel {
   }
   const cargoLight = new THREE.PointLight(0xffe6c2, 0, 1.5, 1.4);
   cargoLight.position.set(0, 0.485, 0.02);
-  if (lights) group.add(cargoLight);
+  if (cargoBayLight) group.add(cargoLight);
 
   const food = new THREE.Group();
   const bagMat = new THREE.MeshStandardMaterial({ color: 0xc69c6d, roughness: 0.85 });
@@ -248,8 +248,8 @@ export function buildRobot(lights = true): RobotModel {
   // three.js cameras look down -Z, so the forward camera is yawed by PI
   // cargo camera sits at the top-front interior corner looking down-back across both compartments (lid closed or open)
   const cargoCam = new THREE.PerspectiveCamera(92, 16 / 9, 0.03, 20);
-  cargoCam.position.set(0, 0.495, 0.258);
-  cargoCam.rotation.set(-Math.atan2(0.495 - 0.28, 0.258 - -0.06), 0, 0, "YXZ");
+  cargoCam.position.set(0, 0.502, 0.256);
+  cargoCam.rotation.set(-Math.atan2(0.502 - 0.26, 0.256 - -0.05), 0, 0, "YXZ");
   group.add(cargoCam);
   const cams = { front: cam(0, 0.56, 0.42, Math.PI, 72), rear: cam(0, 0.56, -0.42, 0, 72), left: cam(0.33, 0.56, 0.1, -Math.PI / 2, 82), right: cam(-0.33, 0.56, 0.1, Math.PI / 2, 82), cargo: cargoCam };
   const setCargoLight = (on: boolean) => {

@@ -166,6 +166,7 @@ export function TouchControls({ engine }: { engine: Engine }) {
   const batt = Math.round(t.battery * 100);
   const scale = Math.max(0.8, Math.min(1.3, settings.touchScale ?? 1));
   const opacity = Math.max(0.3, Math.min(1, settings.touchOpacity ?? 0.85));
+  const viewMode = controls.viewMode ?? (controls.parcelCam ? "parcel" : "normal");
 
   const tap = (fn: () => void, ms = 14) => {
     engine.haptic(ms);
@@ -206,6 +207,21 @@ export function TouchControls({ engine }: { engine: Engine }) {
             )}
             {controls.overrideActive && (
               <span className="rounded bg-amber-400 px-1.5 py-px font-sans text-[9px] text-slate-950">OVR</span>
+            )}
+            {viewMode !== "normal" && (
+              <button
+                onClick={() => tap(() => engine.setViewMode("normal"))}
+                className={cn(
+                  "pointer-events-auto rounded px-1.5 py-px font-sans text-[9px] font-black uppercase",
+                  viewMode === "rear"
+                    ? "bg-rose-500 text-white"
+                    : viewMode === "parcel"
+                      ? "bg-amber-300 text-slate-950"
+                      : "bg-cyan-400 text-slate-950",
+                )}
+              >
+                {viewMode === "zoom" ? "ZOOM" : viewMode === "parcel" ? "CARGO" : "BACK"}
+              </button>
             )}
           </div>
           {mission && (
@@ -290,10 +306,16 @@ export function TouchControls({ engine }: { engine: Engine }) {
             {cargo.open ? "Close Lid" : "Open Lid"}
           </button>
           <button
-            className={cn(chipBtn, controls.parcelCam && "bg-cyan-400 text-slate-950")}
-            onClick={() => tap(() => engine.toggleParcelCam())}
+            className={cn(chipBtn, viewMode === "parcel" && "bg-amber-300 text-slate-950")}
+            onClick={() => tap(() => engine.setViewMode(viewMode === "parcel" ? "normal" : "parcel"))}
           >
             Parcel
+          </button>
+          <button
+            className={cn(chipBtn, viewMode === "rear" && "bg-rose-500 text-white")}
+            onClick={() => tap(() => engine.setViewMode(viewMode === "rear" ? "normal" : "rear"))}
+          >
+            Back
           </button>
           <button className={chipBtn} onClick={() => tap(() => engine.zoomBy(-0.25))}>
             Zoom +
