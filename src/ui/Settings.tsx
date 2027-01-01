@@ -116,17 +116,19 @@ export function SettingsPanel({ engine }: { engine: Engine }) {
     max,
     step,
     fmt,
+    disabled = false,
   }: {
     label: string;
-    k: "renderScale" | "volume" | "sensitivity" | "fov" | "uiScale" | "steerSensitivity" | "stickDeadzone" | "touchScale" | "touchOpacity";
+    k: "renderScale" | "volume" | "sensitivity" | "fov" | "uiScale" | "steerSensitivity" | "stickDeadzone" | "touchScale" | "touchOpacity" | "rumbleStrength";
     min: number;
     max: number;
     step: number;
     fmt: (v: number) => string;
+    disabled?: boolean;
   }) => (
-    <label className="flex items-center gap-2 text-sm sm:gap-3">
+    <label className={`flex items-center gap-2 text-sm sm:gap-3 ${disabled ? "opacity-45" : ""}`}>
       <span className="w-28 shrink-0 text-xs text-slate-300 sm:w-36 sm:text-sm">{label}</span>
-      <input type="range" className="min-w-0 flex-1 accent-pink-500" min={min} max={max} step={step} value={s[k]} onChange={(e) => set({ [k]: Number(e.target.value) })} />
+      <input type="range" className="min-w-0 flex-1 accent-pink-500" min={min} max={max} step={step} disabled={disabled} value={s[k]} onChange={(e) => set({ [k]: Number(e.target.value) })} />
       <span className="w-12 shrink-0 text-right font-mono text-xs">{fmt(s[k])}</span>
     </label>
   );
@@ -220,6 +222,17 @@ export function SettingsPanel({ engine }: { engine: Engine }) {
       <div className="grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
         <label className="flex items-center gap-2"><input type="checkbox" className="accent-pink-500" checked={s.invertSteer} onChange={(e) => set({ invertSteer: e.target.checked })} /> Invert steering</label>
         <label className="flex items-center gap-2"><input type="checkbox" className="accent-pink-500" checked={s.haptics} onChange={(e) => set({ haptics: e.target.checked })} /> Haptics / vibrate</label>
+      </div>
+      <Range label="Rumble strength" k="rumbleStrength" min={0} max={1} step={0.05} disabled={!s.haptics} fmt={(v) => `${Math.round(v * 100)}%`} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-slate-400">Crash, curbs, grass, brakes, parking &amp; missions vibrate on Xbox</span>
+        <Btn
+          className="shrink-0 px-2.5 py-1 text-xs"
+          disabled={!s.haptics || s.rumbleStrength <= 0}
+          onClick={() => engine.testRumble()}
+        >
+          Test vibration
+        </Btn>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-pink-500" checked={s.hideKbHelpOnTouch} onChange={(e) => set({ hideKbHelpOnTouch: e.target.checked })} /> Hide keyboard help on touch</label>
       <XboxDiagramCard />

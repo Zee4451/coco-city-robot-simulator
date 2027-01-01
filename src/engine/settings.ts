@@ -55,6 +55,7 @@ export interface Settings {
   touchScale: number;
   touchOpacity: number;
   haptics: boolean;
+  rumbleStrength: number;
   hideKbHelpOnTouch: boolean;
   keys: Record<Action, string>;
 }
@@ -105,6 +106,7 @@ export function loadSettings(): Settings {
     touchScale: 1.0,
     touchOpacity: 0.85,
     haptics: true,
+    rumbleStrength: 0.8,
     hideKbHelpOnTouch: true,
     keys: { ...defaultKeys },
   };
@@ -127,6 +129,7 @@ export function loadSettings(): Settings {
       touchScale: clamp(s.touchScale, 0.8, 1.3, base.touchScale),
       touchOpacity: clamp(s.touchOpacity, 0.3, 1.0, base.touchOpacity),
       haptics: typeof s.haptics === "boolean" ? s.haptics : base.haptics,
+      rumbleStrength: clamp(s.rumbleStrength, 0, 1, base.rumbleStrength),
       hideKbHelpOnTouch: typeof s.hideKbHelpOnTouch === "boolean" ? s.hideKbHelpOnTouch : base.hideKbHelpOnTouch,
       keys: { ...base.keys, ...(s.keys && typeof s.keys === "object" ? s.keys : {}) },
     };

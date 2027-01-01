@@ -74,6 +74,7 @@ export class Engine {
   private isTouchDevice = detectTouchDevice();
   private fppSize = new THREE.Vector2();
   private lastCapAlertAt = -10;
+  private wasAirborne = false;
   private lidOpen = 0;
   private swapT = 0;
   private charging = false;
@@ -217,7 +218,10 @@ export class Engine {
     this.input.onStepViewForward = () => this.stepViewForward();
     this.input.onStepViewBack = () => this.stepViewBack();
     this.input.onToggleFpp = () => this.toggleFpp();
-    this.input.onOverrideChange = () => this.syncControls();
+    this.input.onOverrideChange = (on) => {
+      if (on) this.input.rumble({ duration: 80, strong: 0.35, weak: 0.55, priority: 2, key: "ovr-on", cooldownMs: 250 });
+      this.syncControls();
+    };
     this.input.onPadChange = (connected, name) => {
       this.syncControls();
       if (connected && useUI.getState().screen === "playing") this.alert(`Controller connected: ${name || "Gamepad"}`);
@@ -465,6 +469,7 @@ export class Engine {
   pause(p: boolean) {
     useUI.setState({ screen: p ? "paused" : "playing" });
     this.audio.suspend(p);
+    if (p) this.input?.stopRumble();
   }
 
   private clearOfferTimer() {
@@ -514,7 +519,10 @@ export class Engine {
   setLights(on: boolean, quiet = false) {
     if (this.lights === on) return;
     this.lights = on;
-    if (!quiet) this.audio.sfx("step");
+    if (!quiet) {
+      this.audio.sfx("step");
+      this.input?.rumble({ duration: 25, strong: 0.05, weak: 0.16, priority: 1 });
+    }
     this.syncControls();
   }
 
@@ -534,7 +542,6 @@ export class Engine {
       this.cargoAction("unlock");
       this.cargoAction("open");
     }
-    this.haptic(20);
   }
 
   closeLidOrInteract() {
@@ -543,7 +550,6 @@ export class Engine {
     if (s.cargo.open && !inCargoStage && Math.abs(this.robot.speed) < 0.2) {
       this.cargoAction("close");
       this.cargoAction("lock");
-      this.haptic(20);
       return;
     }
     this.interact();
@@ -555,11 +561,14 @@ export class Engine {
     this.speedCap = next;
     this.syncControls();
     const s = useUI.getState();
-    if (s.screen === "playing" && this.simTime - this.lastCapAlertAt > 0.35) {
-      this.lastCapAlertAt = this.simTime;
-      const msg = `Speed cap: ${next.toFixed(1)} m/s`;
-      const filtered = s.alerts.filter((a) => !a.msg.startsWith("Speed cap:")).slice(-30);
-      useUI.setState({ alerts: [...filtered, { id: ++this.alertId, msg, level: "info", at: this.simTime }] });
+    if (s.screen === "playing") {
+      this.input?.rumble({ duration: 25, strong: 0.05, weak: 0.18, priority: 1, key: "speed-cap", cooldownMs: 140 });
+      if (this.simTime - this.lastCapAlertAt > 0.35) {
+        this.lastCapAlertAt = this.simTime;
+        const msg = `Speed cap: ${next.toFixed(1)} m/s`;
+        const filtered = s.alerts.filter((a) => !a.msg.startsWith("Speed cap:")).slice(-30);
+        useUI.setState({ alerts: [...filtered, { id: ++this.alertId, msg, level: "info", at: this.simTime }] });
+      }
     }
   }
 
@@ -571,7 +580,8 @@ export class Engine {
     if (this.botOff === off) return;
     this.botOff = off;
     this.audio.sfx("power");
-    this.haptic(off ? 60 : 30);
+    if (off) this.input?.rumble({ duration: 160, strong: 0.8, weak: 0.4, priority: 5 });
+    else this.input?.rumble({ duration: 80, strong: 0.3, weak: 0.5, priority: 3 });
     this.alert(off ? "Bot OFF (E-Stop)" : "Bot ON", off ? "warn" : "info");
     this.syncControls();
   }
@@ -589,7 +599,7 @@ export class Engine {
     this.model.setCargoLight(this.parcelCam || s.cargo.open);
     if (s.screen === "playing") {
       this.audio.sfx("step");
-      this.haptic(20);
+      this.input?.rumble({ duration: 35, strong: 0.08, weak: 0.25, priority: 1 });
       const label =
         next === "zoom" ? "Zoom 2.5× · Traffic light"
         : next === "parcel" ? `Cargo bay · ${s.cargo.loaded ? "Loaded" : "Empty"}`
@@ -621,7 +631,7 @@ export class Engine {
 
   triggerHorn() {
     this.audio.sfx("horn");
-    this.haptic(40);
+    this.input?.rumble({ duration: 240, strong: 0.25, weak: 0.55, priority: 3, key: "horn", cooldownMs: 180 });
   }
 
   zoomBy(delta: number) {
@@ -633,8 +643,14 @@ export class Engine {
   }
 
   haptic(ms = 25) {
-    if (!useUI.getState().settings.haptics) return;
-    try { navigator.vibrate?.(ms); } catch { /* unsupported */ }
+    this.input?.rumble({ duration: ms, strong: 0.12, weak: 0.28, priority: 1 });
+  }
+
+  testRumble() {
+    this.input?.rumblePattern([
+      { delayMs: 0, opts: { duration: 80, strong: 0.2, weak: 0.55, priority: 5 } },
+      { delayMs: 220, opts: { duration: 160, strong: 0.85, weak: 0.5, priority: 5 } },
+    ]);
   }
 
   setTouchThrottle(v: number) { this.input?.setTouchThrottle(v); }
@@ -694,6 +710,10 @@ export class Engine {
     if (this.challenge?.limit) m.limit = this.challenge.limit;
     useUI.setState({ mission: m, result: null });
     this.audio.sfx("order");
+    this.input?.rumblePattern([
+      { delayMs: 0, opts: { duration: 100, strong: 0.15, weak: 0.45, priority: 2 } },
+      { delayMs: 220, opts: { duration: 100, strong: 0.15, weak: 0.45, priority: 2 } },
+    ]);
     this.alert(`New order from ${m.restaurant.name}`);
   }
 
@@ -750,10 +770,10 @@ export class Engine {
   cargoAction(a: CargoAction) {
     const s = useUI.getState(), c = { ...s.cargo }, m = s.mission ? { ...s.mission } : null;
     if (Math.abs(this.robot.speed) > 0.15 && a !== "lock") { this.alert("Stop the robot before operating the cargo lid", "warn"); return; }
-    if (a === "unlock") { c.locked = false; this.audio.sfx("lock"); }
-    if (a === "lock") { if (c.open) { this.alert("Close the lid before locking", "warn"); return; } c.locked = true; this.audio.sfx("lock"); }
-    if (a === "open") { if (c.locked) { this.alert("Cargo is locked", "warn"); return; } c.open = true; this.audio.sfx("lid"); }
-    if (a === "close") { c.open = false; this.audio.sfx("lid"); }
+    if (a === "unlock") { c.locked = false; this.audio.sfx("lock"); this.input?.rumble({ duration: 50, strong: 0.35, weak: 0.5, priority: 2 }); }
+    if (a === "lock") { if (c.open) { this.alert("Close the lid before locking", "warn"); return; } c.locked = true; this.audio.sfx("lock"); this.input?.rumble({ duration: 50, strong: 0.35, weak: 0.5, priority: 2 }); }
+    if (a === "open") { if (c.locked) { this.alert("Cargo is locked", "warn"); return; } c.open = true; this.audio.sfx("lid"); this.input?.rumble({ duration: 90, strong: 0.15, weak: 0.35, priority: 2 }); }
+    if (a === "close") { c.open = false; this.audio.sfx("lid"); this.input?.rumble({ duration: 90, strong: 0.15, weak: 0.35, priority: 2 }); }
     if (a === "load") {
       if (!m || m.stage !== "loading" || !c.open) return;
       c.loaded = true; this.model.food.visible = true; this.robot.setCargo(m.weight); this.audio.sfx("step");
@@ -801,6 +821,11 @@ export class Engine {
     this.customerT = -4;
     if (this.driveMode === "autonomous" && s.mode !== "observe") this.driveMode = "manual";
     this.audio.sfx("success");
+    if (challenge?.status === "lost") {
+      this.input?.rumble({ duration: 280, strong: 0.75, weak: 0.3, priority: 4 });
+    } else {
+      this.input?.rumble({ duration: 260, strong: 0.35, weak: 0.7, priority: 4 });
+    }
     this.alert("Delivery completed");
     this.persist();
     void this.leaderboard.recordRun(runPayload);
@@ -840,7 +865,9 @@ export class Engine {
   swapBattery() {
     if (!this.atHub() || Math.abs(this.robot.speed) > 0.2) { this.alert("Battery swap is available when parked at the Ops Hub", "warn"); return; }
     if (this.swapT > 0) return;
-    this.swapT = 2.4; this.audio.sfx("swap"); this.alert("Swapping battery packs…");
+    this.swapT = 2.4; this.audio.sfx("swap");
+    this.input?.rumble({ duration: 80, strong: 0.2, weak: 0.3, priority: 3 });
+    this.alert("Swapping battery packs…");
   }
 
   maintenance() {
@@ -1013,7 +1040,11 @@ export class Engine {
       const stopping = (this.robot.speed * this.robot.speed) / 6 + 0.75;
       if (cmd.v > 0) {
         const c = this.sensors.clearance(0, 0.38);
-        if (c.d < stopping) { cmd.v = 0; cmd.estop = true; this.alert(`Obstacle detected (${c.kind}) – auto brake`, "warn"); }
+        if (c.d < stopping) {
+          cmd.v = 0; cmd.estop = true;
+          this.input?.rumble({ duration: 120, strong: 0.65, weak: 0.5, priority: 4, key: "auto-brake", cooldownMs: 500 });
+          this.alert(`Obstacle detected (${c.kind}) – auto brake`, "warn");
+        }
         else if (c.d < stopping + 2.5) { cmd.v = Math.min(cmd.v, (c.d - stopping) * 1.2 + 0.4); this.alert(c.kind === "pedestrian" ? "Pedestrian nearby" : "Obstacle ahead – slowing", "warn"); }
       }
     }
@@ -1076,7 +1107,9 @@ export class Engine {
     if (hit && this.collisionCooldown <= 0 && playing) {
       this.collisionCooldown = 1.5;
       const impact = Math.hypot(after.x - bx, after.z - bz) + Math.abs(this.robot.speed) * 0.3;
+      const rs = THREE.MathUtils.clamp((impact - 0.3) / 4.0, 0.18, 1.0);
       this.audio.sfx("bump");
+      this.input?.rumble({ duration: 120 + rs * 160, strong: rs, weak: Math.min(1, rs * 0.9), priority: 5 });
       this.alert(`Collision with ${hit}`, "warn");
       const fresh = useUI.getState();
       if (fresh.mission && fresh.cargo.loaded) useUI.setState({ mission: { ...fresh.mission, collisions: fresh.mission.collisions + 1, condition: Math.max(0, fresh.mission.condition - 4 - impact * 6) } });
@@ -1089,6 +1122,45 @@ export class Engine {
         const k = Math.abs(this.robot.speed) * this.robot.mass * 0.045;
         this.robot.body.applyImpulse({ x: 0, y: k, z: 0 }, true);
         this.robot.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * k * 0.15, y: 0, z: (Math.random() - 0.5) * k * 0.15 }, true);
+        if (playing) this.input?.rumble({ duration: 65, strong: 0.25, weak: 0.45, priority: 3, key: "pothole", cooldownMs: 180 });
+      }
+    }
+    if (playing) {
+      const spd = Math.abs(this.robot.speed);
+      // Curb climb / drop jolt (works whether or not cargo is loaded).
+      if (this.robot.jolt > 0.16 && spd > 0.25) {
+        const js = THREE.MathUtils.clamp((this.robot.jolt - 0.12) / 0.45, 0.15, 0.85);
+        this.input?.rumble({ duration: 70 + js * 60, strong: js * 0.55, weak: js * 0.8, priority: 3, key: "jolt", cooldownMs: 180 });
+      }
+      // Air-drop landing thud.
+      if (this.robot.grounded <= 1 && spd > 0.4) {
+        this.wasAirborne = true;
+      } else if (this.wasAirborne && this.robot.grounded >= 3) {
+        this.wasAirborne = false;
+        this.input?.rumble({ duration: 65, strong: 0.15, weak: 0.25, priority: 3, key: "land", cooldownMs: 180 });
+      }
+      // Grass rolling texture (silent on sidewalk, road, lot, parking, crossing).
+      if (this.robot.surface === Surf.GRASS && spd > 0.35) {
+        const k = Math.min(1, spd / MAX_SPEED);
+        this.input?.rumble({ duration: 110, strong: 0.04 + 0.08 * k, weak: 0.08 + 0.14 * k, priority: 1, key: "grass", cooldownMs: 140, allowTouchFallback: false });
+      }
+      // Emergency brake / ABS pulse.
+      if ((cmd.estop || this.robot.accel < -4.8) && spd > 0.35 && !this.botOff) {
+        this.input?.rumble({ duration: 60, strong: 0.25, weak: 0.45, priority: 3, key: "abs", cooldownMs: 110 });
+      }
+      // Reverse parking proximity pulse.
+      if (this.viewMode === "rear" && this.robot.speed < -0.08) {
+        const rear = this.sensors.clearance(Math.PI, 0.38).d;
+        if (rear < 0.5) this.input?.rumble({ duration: 85, strong: 0.48, weak: 0.65, priority: 3, key: "rear-park", cooldownMs: 140 });
+        else if (rear < 1.0) this.input?.rumble({ duration: 60, strong: 0.28, weak: 0.42, priority: 3, key: "rear-park", cooldownMs: 260 });
+        else if (rear < 1.2) this.input?.rumble({ duration: 45, strong: 0.12, weak: 0.24, priority: 3, key: "rear-park", cooldownMs: 420 });
+      }
+      // Hold-A override pushing strain.
+      const ovActive = this.input.padOverride || this.input.touchOverride;
+      const thIn = (this.input.held("forward") ? 1 : 0) - (this.input.held("back") ? 1 : 0) + this.input.padThrottle + this.input.touchThrottle;
+      const stIn = (this.input.held("left") ? 1 : 0) - (this.input.held("right") ? 1 : 0) + this.input.padSteer + this.input.getShapedTouchSteer();
+      if (ovActive && (Math.abs(thIn) > 0.25 || Math.abs(stIn) > 0.25) && (spd < 0.35 || this.robot.grounded < 3)) {
+        this.input?.rumble({ duration: 100, strong: 0.35, weak: 0.2, priority: 2, key: "ovr-strain", cooldownMs: 160 });
       }
     }
     if (Math.abs(rp.x) > HALF - 4 || Math.abs(rp.z) > HALF - 4) {
@@ -1100,15 +1172,15 @@ export class Engine {
     this.sensors.update(DT, this.world, this.robot, this.kinds, this.env.weather);
     if (playing) this.battery.step(DT, { speed: this.robot.speed, accel: this.robot.accel, mass: this.robot.mass, slope: this.robot.slope, roll: SURF_ROLL[this.robot.surface] * (this.env.weather === "snow" ? 2 : 1 + this.env.wet * 0.2), turning: this.robot.yawRate, lights: this.lights, health: s.save.health });
     if (this.charging) { this.battery.charge(DT); if (this.battery.level >= 1) { this.charging = false; this.alert("Battery fully charged"); this.audio.sfx("success"); } }
-    if (this.swapT > 0) { const prev = this.swapT; this.swapT -= DT; if (prev > 1.2 && this.swapT <= 1.2) this.battery.level = 1; if (this.swapT <= 0) this.alert("Battery replaced: 100 %"); }
+    if (this.swapT > 0) { const prev = this.swapT; this.swapT -= DT; if (prev > 1.2 && this.swapT <= 1.2) this.battery.level = 1; if (this.swapT <= 0) { this.input?.rumble({ duration: 140, strong: 0.45, weak: 0.6, priority: 3 }); this.alert("Battery replaced: 100 %"); } }
     if (playing) this.gameplay(DT);
   }
 
   private gameplay(dt: number) {
     const s = useUI.getState(), m = s.mission, rp = this.robot.pos;
     const b = this.battery.level;
-    if (b < 0.2 && this.batteryWarned < 1) { this.batteryWarned = 1; this.alert("Battery low – return to a charging station", "warn"); }
-    if (b < 0.08 && this.batteryWarned < 2) { this.batteryWarned = 2; this.alert("Battery critical", "error"); }
+    if (b < 0.2 && this.batteryWarned < 1) { this.batteryWarned = 1; this.input?.rumble({ duration: 120, strong: 0.3, weak: 0.4, priority: 4 }); this.alert("Battery low – return to a charging station", "warn"); }
+    if (b < 0.08 && this.batteryWarned < 2) { this.batteryWarned = 2; this.input?.rumble({ duration: 220, strong: 0.7, weak: 0.4, priority: 4 }); this.alert("Battery critical", "error"); }
     if (b > 0.3) this.batteryWarned = 0;
     if (m && m.stage !== "offer") {
       const next = { ...m, elapsed: m.elapsed + dt, timer: m.timer + dt };

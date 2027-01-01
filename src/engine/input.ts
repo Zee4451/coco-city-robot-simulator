@@ -4,6 +4,28 @@ const HOLD_OVERRIDE_SEC = 0.22;
 const TRIGGER_DEADZONE = 0.05;
 const SPEED_CAP_RATE = 2.2;
 
+export interface RumbleOpts {
+  duration: number;
+  strong: number;
+  weak: number;
+  priority?: number;
+  key?: string;
+  cooldownMs?: number;
+  allowTouchFallback?: boolean;
+}
+
+interface RumbleActuator {
+  playEffect?: (
+    type: string,
+    params: { startDelay: number; duration: number; strongMagnitude: number; weakMagnitude: number },
+  ) => Promise<unknown> | void;
+  reset?: () => Promise<unknown> | void;
+}
+
+interface RumbleGamepad extends Omit<Gamepad, "vibrationActuator"> {
+  vibrationActuator?: RumbleActuator;
+}
+
 function applyDeadzone(v: number, dz: number): number {
   const abs = Math.abs(v);
   if (abs < dz) return 0;
@@ -51,6 +73,10 @@ export class Input {
   private aHoldT = 0;
   private aWasPressed = false;
   private drag = false;
+  private activeUntil = 0;
+  private activePriority = 0;
+  private cooldowns = new Map<string, number>();
+  private patternTimers: ReturnType<typeof setTimeout>[] = [];
   private cleanup: (() => void)[] = [];
 
   constructor(
@@ -84,7 +110,7 @@ export class Input {
     on(window, "keyup", (e: KeyboardEvent) => this.down.delete(e.code));
     on(window, "blur", () => this.resetAll());
     on(document, "visibilitychange", () => { if (document.hidden) this.resetAll(); });
-    on(window, "gamepadconnected", () => this.refreshPadState());
+    on(window, "gamepadconnected", () => this.refreshPadState(true));
     on(window, "gamepaddisconnected", () => {
       const wasOverride = this.padOverride;
       this.padPrev = [];
@@ -93,6 +119,7 @@ export class Input {
       this.padOverride = false;
       this.padThrottle = 0;
       this.padSteer = 0;
+      this.stopRumble();
       if (wasOverride) this.onOverrideChange(false);
       this.refreshPadState();
     });
@@ -121,7 +148,78 @@ export class Input {
     this.padOverride = false;
     this.drag = false;
     this.clearTouch();
+    this.stopRumble();
     if (wasOverride) this.onOverrideChange(false);
+  }
+
+  rumble(opts: RumbleOpts) {
+    const s = this.settings();
+    if (!s.haptics || s.rumbleStrength <= 0) return;
+    const now = performance.now();
+    if (opts.key && opts.cooldownMs) {
+      const readyAt = this.cooldowns.get(opts.key) ?? 0;
+      if (now < readyAt) return;
+      this.cooldowns.set(opts.key, now + opts.cooldownMs);
+    }
+    const prio = opts.priority ?? 1;
+    if (now < this.activeUntil && prio < this.activePriority) return;
+    const dur = Math.max(10, Math.min(1000, Math.round(opts.duration)));
+    this.activePriority = prio;
+    this.activeUntil = now + dur;
+    const strong = Math.max(0, Math.min(1, opts.strong * s.rumbleStrength));
+    const weak = Math.max(0, Math.min(1, opts.weak * s.rumbleStrength));
+    const pad = this.findPad() as RumbleGamepad | null;
+    if (pad?.vibrationActuator?.playEffect) {
+      try {
+        const res = pad.vibrationActuator.playEffect("dual-rumble", {
+          startDelay: 0,
+          duration: dur,
+          strongMagnitude: strong,
+          weakMagnitude: weak,
+        });
+        void Promise.resolve(res).catch(() => { /* tab unfocused or pad disconnected */ });
+      } catch {
+        /* unsupported effect */
+      }
+      return;
+    }
+    if (opts.allowTouchFallback !== false) {
+      try { navigator.vibrate?.(Math.min(250, dur)); } catch { /* unsupported */ }
+    }
+  }
+
+  rumblePattern(steps: { delayMs: number; opts: RumbleOpts }[]) {
+    for (const step of steps) {
+      if (step.delayMs <= 0) {
+        this.rumble(step.opts);
+        continue;
+      }
+      const id = setTimeout(() => {
+        const i = this.patternTimers.indexOf(id);
+        if (i >= 0) this.patternTimers.splice(i, 1);
+        this.rumble(step.opts);
+      }, step.delayMs);
+      this.patternTimers.push(id);
+    }
+  }
+
+  stopRumble() {
+    for (const id of this.patternTimers) clearTimeout(id);
+    this.patternTimers = [];
+    this.activeUntil = 0;
+    this.activePriority = 0;
+    const pads = navigator.getGamepads?.();
+    if (pads) {
+      for (const p of pads) {
+        const rp = p as RumbleGamepad | null;
+        if (!rp?.vibrationActuator?.reset) continue;
+        try {
+          const res = rp.vibrationActuator.reset();
+          void Promise.resolve(res).catch(() => {});
+        } catch { /* ignore */ }
+      }
+    }
+    try { navigator.vibrate?.(0); } catch { /* unsupported */ }
   }
 
   setTouchThrottle(v: number) {
@@ -166,14 +264,19 @@ export class Input {
     return connected.find((p) => p.mapping === "standard") ?? connected[0];
   }
 
-  private refreshPadState() {
+  private refreshPadState(fromEvent = false) {
     const pad = this.findPad();
     const connected = !!pad;
     const name = pad?.id ?? "";
-    if (connected !== this.padConnected || name !== this.padName) {
+    const changed = connected !== this.padConnected || name !== this.padName;
+    const justConnected = connected && !this.padConnected;
+    if (changed) {
       this.padConnected = connected;
       this.padName = name;
       this.onPadChange(connected, name);
+    }
+    if (justConnected || (fromEvent && connected)) {
+      this.rumble({ duration: 110, strong: 0.25, weak: 0.55, priority: 2, key: "pad-connect", cooldownMs: 500, allowTouchFallback: false });
     }
   }
 
@@ -183,9 +286,13 @@ export class Input {
     const connected = !!pad;
     const name = pad?.id ?? "";
     if (connected !== this.padConnected || name !== this.padName) {
+      const justConnected = connected && !this.padConnected;
       this.padConnected = connected;
       this.padName = name;
       this.onPadChange(connected, name);
+      if (justConnected) {
+        this.rumble({ duration: 110, strong: 0.25, weak: 0.55, priority: 2, key: "pad-connect", cooldownMs: 500, allowTouchFallback: false });
+      }
     }
 
     this.padThrottle = 0;
@@ -286,5 +393,8 @@ export class Input {
     return !!this.findPad()?.buttons[i]?.pressed;
   }
 
-  dispose() { this.cleanup.forEach((f) => f()); }
+  dispose() {
+    this.stopRumble();
+    this.cleanup.forEach((f) => f());
+  }
 }
