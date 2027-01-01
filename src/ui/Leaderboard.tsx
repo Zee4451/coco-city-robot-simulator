@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Engine } from "../engine/engine";
 import type { LeaderboardData, LeaderboardRow } from "../engine/leaderboard";
 import { useUI } from "../engine/store";
@@ -62,15 +62,7 @@ export function Leaderboard({ engine, onClose }: { engine: Engine; onClose?: () 
   const lb = useUI((s) => s.leaderboard);
   const [data, setData] = useState<LeaderboardData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(!lb.name);
-  const [draft, setDraft] = useState(lb.name);
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    setDraft(lb.name);
-    if (!lb.name) setEditing(true);
-  }, [lb.name]);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,32 +78,17 @@ export function Leaderboard({ engine, onClose }: { engine: Engine; onClose?: () 
     void load();
   }, [load]);
 
-  const saveName = async (e: FormEvent) => {
-    e.preventDefault();
-    const cleaned = draft.trim();
-    if (cleaned.length < 2 || cleaned.length > 20) {
-      setErr("Use 2–20 characters.");
-      return;
-    }
-    setSaving(true);
-    setErr("");
-    try {
-      const res = await engine.leaderboard.setNickname(cleaned);
-      if (!res.ok) {
-        setErr(res.error ?? "Could not save nickname.");
-        return;
-      }
-      setEditing(false);
-      await load();
-    } finally {
-      setSaving(false);
-    }
+  const handleLogout = () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    void engine.logout();
   };
 
   const source = data?.source ?? lb.source;
   const rows = data?.rows ?? [];
   const me = data?.me ?? null;
   const meInRows = me ? rows.some((r) => r.isMe || r.playerId === me.playerId) : false;
+  const displayUser = lb.username || lb.name;
 
   return (
     <div className="space-y-3 text-slate-100">
@@ -155,61 +132,34 @@ export function Leaderboard({ engine, onClose }: { engine: Engine; onClose?: () 
         </div>
       </div>
 
-      {/* Inline Nickname Editor */}
+      {/* Account Bar (locked unique @username or Offline Guest) */}
       <div className="rounded-xl bg-white/6 p-2.5 ring-1 ring-white/10">
-        {editing ? (
-          <form onSubmit={saveName} className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span>{lb.name ? "Edit operator nickname" : "Set a nickname to auto-rank deliveries"}</span>
-              {lb.name && (
-                <button
-                  type="button"
-                  className="text-slate-400 hover:text-white"
-                  onClick={() => {
-                    setDraft(lb.name);
-                    setErr("");
-                    setEditing(false);
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                maxLength={20}
-                value={draft}
-                placeholder="Your callsign (2–20 chars)"
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  if (err) setErr("");
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
-                className="min-w-0 flex-1 rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 ring-1 ring-white/15 focus:outline-none focus:ring-pink-400/70"
-              />
-              <Btn tone="primary" type="submit" disabled={saving} className="px-3 py-1.5 text-xs">
-                {saving ? "Saving…" : "Save"}
-              </Btn>
-            </div>
-            {err && <div className="text-[11px] text-rose-300">{err}</div>}
-          </form>
-        ) : (
+        {lb.offlineGuest || !lb.authenticated ? (
           <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-slate-500 ring-1 ring-white/20" />
+              <span className="truncate font-semibold text-slate-300">Offline Guest (Unranked)</span>
+            </div>
+            <Btn tone="primary" className="px-2.5 py-1 text-[11px]" disabled={loggingOut} onClick={handleLogout}>
+              {loggingOut ? "…" : "Sign in"}
+            </Btn>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex min-w-0 items-center gap-2">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/30"
                 style={{ backgroundColor: swatchHex(lb.livery) }}
               />
-              <span className="truncate font-semibold">{lb.name}</span>
+              <span className="truncate font-bold text-white">@{displayUser}</span>
               {lb.rank != null && (
                 <span className="shrink-0 font-mono text-[11px] text-cyan-300">
                   #{lb.rank} / {lb.totalPlayers} · {lb.skillScore.toFixed(1)}
                 </span>
               )}
             </div>
-            <Btn className="px-2 py-1 text-[11px]" onClick={() => setEditing(true)}>
-              Edit
+            <Btn className="px-2 py-1 text-[11px]" disabled={loggingOut} onClick={handleLogout}>
+              {loggingOut ? "Signing out…" : "Switch / Log out"}
             </Btn>
           </div>
         )}
@@ -267,7 +217,7 @@ export function Leaderboard({ engine, onClose }: { engine: Engine; onClose?: () 
 
       {source === "offline" && (
         <div className="text-[10px] leading-snug text-slate-500">
-          Offline preview — your runs are saved locally and auto-sync when the global API is configured.
+          Offline preview — global rankings will load when the server is reachable.
         </div>
       )}
     </div>

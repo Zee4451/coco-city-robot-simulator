@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { loadSettings, loadSave, type Settings, type Save } from "./settings";
-import { loadInitialLeaderboardUI, type LeaderboardUIState } from "./leaderboard";
+import { bindLeaderboardUI, loadInitialLeaderboardUI, type LeaderboardUIState } from "./leaderboard";
 import type { Cargo, Mission, Result } from "../gameplay/missions";
 import type { TimeOfDay, Weather } from "../world/environment";
 
@@ -85,3 +85,11 @@ export const useUI = create<UIState>(() => ({
   leaderboard: loadInitialLeaderboardUI(),
   settings: initialSettings, save: loadSave(), time: "afternoon", weather: "clear", training: 0, challenge: null,
 }));
+
+bindLeaderboardUI((patch) => {
+  useUI.setState((prev) => ({
+    ...(patch.save ? { save: patch.save } : {}),
+    ...(patch.livery !== undefined ? { settings: { ...prev.settings, livery: patch.livery } } : {}),
+    ...(patch.leaderboard ? { leaderboard: patch.leaderboard } : {}),
+  }));
+});

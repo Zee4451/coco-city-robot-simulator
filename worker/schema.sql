@@ -1,9 +1,13 @@
--- Coco City Top Operators Leaderboard (Cloudflare D1 / SQLite)
+-- Coco City Top Operators Leaderboard + Accounts + Cloud Save (Cloudflare D1 / SQLite)
 
 CREATE TABLE IF NOT EXISTS players (
   id TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
+  username_norm TEXT,
+  password_hash TEXT,
+  password_salt TEXT,
+  password_iters INTEGER NOT NULL DEFAULT 0,
   livery INTEGER NOT NULL DEFAULT 14886543,
   deliveries INTEGER NOT NULL DEFAULT 0,
   earnings REAL NOT NULL DEFAULT 0,
@@ -11,8 +15,26 @@ CREATE TABLE IF NOT EXISTS players (
   on_time_count INTEGER NOT NULL DEFAULT 0,
   clean_runs INTEGER NOT NULL DEFAULT 0,
   distance_m REAL NOT NULL DEFAULT 0,
+  save_json TEXT,
+  save_updated_at INTEGER NOT NULL DEFAULT 0,
   last_run_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  key TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  window_start INTEGER NOT NULL,
+  locked_until INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -40,5 +62,10 @@ CREATE TABLE IF NOT EXISTS player_challenges (
   PRIMARY KEY (player_id, challenge_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_players_username_norm
+  ON players(username_norm)
+  WHERE username_norm IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_players_deliveries ON players(deliveries);
+CREATE INDEX IF NOT EXISTS idx_sessions_player ON sessions(player_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_runs_player_created ON runs(player_id, created_at);

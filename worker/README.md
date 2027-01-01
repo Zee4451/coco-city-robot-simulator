@@ -1,8 +1,8 @@
 # Coco City Leaderboard Worker
 
-Zero-dependency Cloudflare Worker + D1 backend powering the **Top Operators** global leaderboard.
+Zero-dependency Cloudflare Worker + D1 backend powering unique username/password accounts, cross-device cloud saves, and the **Top Operators** global leaderboard.
 
-## 4-Step Deploy
+## Fresh Deploy (4 Steps)
 
 1. **Create the D1 database** (from `worker/`):
    ```bash
@@ -10,7 +10,7 @@ Zero-dependency Cloudflare Worker + D1 backend powering the **Top Operators** gl
    ```
    Copy the returned `database_id` into `worker/wrangler.toml`.
 
-2. **Apply `schema.sql`**:
+2. **Apply `schema.sql`** (or for an existing live DB, apply `migrations/001_accounts_cloud_save.sql` instead):
    ```bash
    npx wrangler d1 execute coco-city-leaderboard --remote --file=./schema.sql
    ```
@@ -28,10 +28,23 @@ Zero-dependency Cloudflare Worker + D1 backend powering the **Top Operators** gl
 
    Re-run the **Deploy to GitHub Pages** workflow (or push to `main`). When `VITE_LEADERBOARD_API` is unset, the app stays in local preview mode without errors.
 
+## Existing Live DB Migration
+
+To upgrade an existing v1 D1 database without dropping tables (preserving archived legacy players safely with `password_hash IS NULL`):
+
+```bash
+npx wrangler d1 execute coco-city-leaderboard --remote --file=./migrations/001_accounts_cloud_save.sql
+```
+
 ## Endpoints
 
-- `POST /api/register` — `{ name, livery? }` → `{ playerId, token, name, livery }`
-- `PATCH /api/profile` — `Bearer <token>`, `{ name?, livery? }` → `{ playerId, name, livery }`
+- `POST /api/auth/register` — `{ username, password, livery?, initialSave? }` → `201 { playerId, token, expiresAt, username, livery, save, saveUpdatedAt, stats, rank, totalPlayers }`
+- `POST /api/auth/login` — `{ username, password }` → `200` (same shape as register) or `401` / `429`
+- `POST /api/auth/logout` — `Bearer <token>` → `200 { ok: true }`
+- `GET /api/auth/me` — `Bearer <token>` → `{ playerId, username, name, livery, save, saveUpdatedAt, stats, rank, totalPlayers }`
+- `PUT /api/save` — `Bearer <token>`, `{ save, updatedAt? }` → `{ ok, save, saveUpdatedAt, livery }` (`409` if stale)
+- `PATCH /api/profile` — `Bearer <token>`, `{ livery }` (username is locked)
 - `POST /api/score` — `Bearer <token>`, `{ mode, challengeId?, restaurant, customer, distance, elapsed, limit, condition, collisions }`
-- `GET /api/leaderboard?limit=50&playerId=...` — `{ rows, me, totalPlayers, updatedAt }`
+- `GET /api/leaderboard?limit=50&playerId=...` — `{ rows, me, totalPlayers, updatedAt }` (verified password accounts only)
+- `POST /api/register` — `410 Gone` (retired)
 - `GET /api/health` — `{ ok, time }`

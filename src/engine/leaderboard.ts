@@ -1,4 +1,7 @@
+import { freshSave, loadSettings, storeSave, storeSettings, type Save } from "./settings";
 import type { GameMode } from "./store";
+
+export type SaveData = Save;
 
 export interface LeaderboardRow {
   rank: number;
@@ -23,15 +26,44 @@ export interface LeaderboardData {
   updatedAt: number;
 }
 
+export interface AuthSession {
+  token: string;
+  playerId: string;
+  username: string;
+  livery: number;
+  expiresAt: number;
+}
+
+export interface AuthResult {
+  ok: boolean;
+  error?: string;
+  status?: number;
+  offline?: boolean;
+}
+
+export type AuthStatus = "checking" | "ready" | "unauthenticated" | "offline";
+
 export interface LeaderboardUIState {
   name: string;
+  username: string;
   livery: number;
   registered: boolean;
+  authenticated: boolean;
+  offlineGuest: boolean;
+  authStatus: AuthStatus;
   source: "online" | "offline";
   rank: number | null;
   totalPlayers: number;
   skillScore: number;
-  status: "idle" | "submitting" | "submitted" | "error" | "skipped-observe" | "needs-name" | "queued-offline";
+  status:
+    | "idle"
+    | "submitting"
+    | "submitted"
+    | "error"
+    | "skipped-observe"
+    | "skipped-offline"
+    | "needs-name"
+    | "queued-offline";
   message?: string;
 }
 
@@ -61,9 +93,6 @@ interface LocalAgg {
 }
 
 interface StoredLeaderboard {
-  playerId: string | null;
-  token: string | null;
-  name: string;
   livery: number;
   pending: LeaderboardRunPayload[];
   local: LocalAgg;
@@ -73,10 +102,25 @@ interface StoredLeaderboard {
   lastSkillScore: number;
 }
 
-const KEY = "cococity.leaderboard.v1";
+interface UIPatch {
+  save?: Save;
+  livery?: number;
+  leaderboard?: LeaderboardUIState;
+}
+
+const AUTH_KEY = "cococity.auth.v1";
+const LB_KEY = "cococity.leaderboard.v1";
+const SAVE_KEY = "cococity.save.v1";
 const MAX_PENDING = 50;
 const FETCH_TIMEOUT_MS = 5000;
+const CLOUD_SAVE_DEBOUNCE_MS = 2500;
 const DEFAULT_LIVERY = 0xe3268f;
+const USERNAME_RE = /^[a-zA-Z0-9 _-]+$/;
+
+let uiUpdater: ((patch: UIPatch) => void) | null = null;
+export function bindLeaderboardUI(fn: (patch: UIPatch) => void) {
+  uiUpdater = fn;
+}
 
 export function computeSkillScore(agg: {
   deliveries: number;
@@ -103,11 +147,8 @@ export function computeSkillScore(agg: {
   };
 }
 
-function sanitizeName(raw: string): string {
-  return raw
-    .replace(/[\x00-\x1f\x7f]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+function sanitizeUsername(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
 }
 
 function apiBase(): string {
@@ -116,11 +157,76 @@ function apiBase(): string {
   return raw.trim().replace(/\/+$/, "");
 }
 
+function sanitizeSave(raw: unknown): Save {
+  const base = freshSave();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const s = raw as Partial<Save>;
+  const num = (v: unknown, fallback: number, min = 0, max = Infinity) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+  const history = Array.isArray(s.history)
+    ? s.history
+        .filter((h): h is Save["history"][number] => !!h && typeof h === "object")
+        .slice(0, 20)
+        .map((h) => ({
+          restaurant: typeof h.restaurant === "string" ? h.restaurant.slice(0, 80) : "",
+          customer: typeof h.customer === "string" ? h.customer.slice(0, 80) : "",
+          rating: num(h.rating, 1, 1, 5),
+          pay: num(h.pay, 0, 0, 100),
+          time: num(h.time, 0, 0, 86400),
+        }))
+    : [];
+  const challenges: Record<string, number> = {};
+  if (s.challenges && typeof s.challenges === "object" && !Array.isArray(s.challenges)) {
+    for (const [k, v] of Object.entries(s.challenges)) {
+      if (typeof v === "number" && Number.isFinite(v)) challenges[k] = Math.max(1, Math.min(5, v));
+    }
+  }
+  return {
+    earnings: Math.round(num(s.earnings, 0, 0, 1e9) * 100) / 100,
+    deliveries: Math.floor(num(s.deliveries, 0, 0, 1e7)),
+    distance: num(s.distance, 0, 0, 1e9),
+    battery: num(s.battery, 1, 0, 1),
+    health: num(s.health, 1, 0, 1),
+    history,
+    challenges,
+  };
+}
+
+function loadAuthSession(): AuthSession | null {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const s = raw as Partial<AuthSession>;
+    if (
+      typeof s.token !== "string" || !s.token ||
+      typeof s.playerId !== "string" || !s.playerId ||
+      typeof s.username !== "string" || !s.username
+    ) {
+      return null;
+    }
+    return {
+      token: s.token,
+      playerId: s.playerId,
+      username: sanitizeUsername(s.username).slice(0, 20),
+      livery: typeof s.livery === "number" && Number.isFinite(s.livery) ? s.livery : DEFAULT_LIVERY,
+      expiresAt: typeof s.expiresAt === "number" && Number.isFinite(s.expiresAt) ? s.expiresAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveAuthSession(session: AuthSession | null) {
+  try {
+    if (session) localStorage.setItem(AUTH_KEY, JSON.stringify(session));
+    else localStorage.removeItem(AUTH_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 function freshStored(livery = DEFAULT_LIVERY): StoredLeaderboard {
   return {
-    playerId: null,
-    token: null,
-    name: "",
     livery,
     pending: [],
     local: { deliveries: 0, earnings: 0, ratingSum: 0, onTimeCount: 0, cleanRuns: 0, challengesWon: [] },
@@ -134,16 +240,12 @@ function freshStored(livery = DEFAULT_LIVERY): StoredLeaderboard {
 function loadStored(fallbackLivery = DEFAULT_LIVERY): StoredLeaderboard {
   const base = freshStored(fallbackLivery);
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const raw: unknown = JSON.parse(localStorage.getItem(LB_KEY) || "{}");
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
     const s = raw as Partial<StoredLeaderboard>;
     const l = s.local && typeof s.local === "object" ? s.local : base.local;
     return {
       ...base,
-      ...s,
-      playerId: typeof s.playerId === "string" ? s.playerId : null,
-      token: typeof s.token === "string" ? s.token : null,
-      name: typeof s.name === "string" ? sanitizeName(s.name).slice(0, 20) : "",
       livery: typeof s.livery === "number" && Number.isFinite(s.livery) ? s.livery : fallbackLivery,
       pending: Array.isArray(s.pending) ? s.pending.slice(-MAX_PENDING) : [],
       local: {
@@ -166,14 +268,25 @@ function loadStored(fallbackLivery = DEFAULT_LIVERY): StoredLeaderboard {
 
 function saveStored(s: StoredLeaderboard) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(LB_KEY, JSON.stringify(s));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function clearLocalSave() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
   } catch {
     /* storage unavailable */
   }
 }
 
 function toUIState(
+  session: AuthSession | null,
   s: StoredLeaderboard,
+  authStatus: AuthStatus,
+  offlineGuest: boolean,
   source: "online" | "offline",
   status: LeaderboardUIState["status"],
   message?: string,
@@ -185,11 +298,17 @@ function toUIState(
     cleanRuns: s.local.cleanRuns,
     challengesWon: s.local.challengesWon.length,
   });
-  const useOnline = source === "online" && s.lastRank !== null;
+  const authenticated = !!session && authStatus === "ready";
+  const useOnline = authenticated && source === "online" && s.lastRank !== null;
+  const username = session?.username ?? "";
   return {
-    name: s.name,
-    livery: s.livery,
-    registered: !!s.token && !!s.playerId,
+    name: username,
+    username,
+    livery: session?.livery ?? s.livery,
+    registered: !!session,
+    authenticated,
+    offlineGuest,
+    authStatus,
     source,
     rank: useOnline ? s.lastRank : s.local.deliveries > 0 ? 1 : null,
     totalPlayers: useOnline ? s.lastTotalPlayers : s.local.deliveries > 0 ? 1 : 0,
@@ -200,9 +319,10 @@ function toUIState(
 }
 
 export function loadInitialLeaderboardUI(fallbackLivery = DEFAULT_LIVERY): LeaderboardUIState {
+  const session = loadAuthSession();
   const s = loadStored(fallbackLivery);
-  const online = !!apiBase() && !!s.token && !!s.cachedBoard;
-  return toUIState(s, online ? "online" : "offline", "idle");
+  const authStatus: AuthStatus = session ? "checking" : apiBase() ? "unauthenticated" : "offline";
+  return toUIState(session, s, authStatus, false, "offline", "idle");
 }
 
 async function fetchJson(url: string, init: RequestInit = {}): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
@@ -224,18 +344,33 @@ async function fetchJson(url: string, init: RequestInit = {}): Promise<{ ok: boo
 }
 
 export class LeaderboardClient {
+  private session: AuthSession | null;
   private data: StoredLeaderboard;
+  private authStatus: AuthStatus;
+  private offlineGuest = false;
   private source: "online" | "offline" = "offline";
   private status: LeaderboardUIState["status"] = "idle";
   private message?: string;
   private syncing = false;
   private liveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingCloudSave: { save: Save; livery: number; updatedAt: number } | null = null;
+  private cloudUpdatedAt = 0;
 
   constructor(
-    private onChange: (state: LeaderboardUIState) => void,
+    private onChange?: (state: LeaderboardUIState) => void,
     fallbackLivery = DEFAULT_LIVERY,
   ) {
-    this.data = loadStored(fallbackLivery);
+    this.session = loadAuthSession();
+    this.data = loadStored(this.session?.livery ?? fallbackLivery);
+    this.authStatus = this.session ? "checking" : apiBase() ? "unauthenticated" : "offline";
+  }
+
+  attach(onChange: (state: LeaderboardUIState) => void, fallbackLivery?: number) {
+    this.onChange = onChange;
+    if (fallbackLivery !== undefined && !this.session) {
+      this.data.livery = fallbackLivery;
+    }
     this.emit();
   }
 
@@ -243,8 +378,22 @@ export class LeaderboardClient {
     return !!apiBase();
   }
 
-  private emit() {
-    this.onChange(toUIState(this.data, this.source, this.status, this.message));
+  getStoredSession(): AuthSession | null {
+    return this.session ? { ...this.session } : null;
+  }
+
+  private emit(patch: Omit<UIPatch, "leaderboard"> = {}) {
+    const leaderboard = toUIState(
+      this.session,
+      this.data,
+      this.authStatus,
+      this.offlineGuest,
+      this.source,
+      this.status,
+      this.message,
+    );
+    this.onChange?.(leaderboard);
+    uiUpdater?.({ ...patch, leaderboard });
   }
 
   private setStatus(status: LeaderboardUIState["status"], message?: string, source?: "online" | "offline") {
@@ -258,9 +407,315 @@ export class LeaderboardClient {
     saveStored(this.data);
   }
 
+  private hydrateAccount(data: Record<string, unknown>, tokenOverride?: string): {
+    session: AuthSession;
+    save: Save;
+    livery: number;
+    rank: number | null;
+    totalPlayers: number;
+    skillScore: number;
+  } | null {
+    const token = tokenOverride ?? (typeof data.token === "string" ? data.token : this.session?.token ?? "");
+    const playerId = typeof data.playerId === "string" ? data.playerId : "";
+    const username = typeof data.username === "string"
+      ? sanitizeUsername(data.username).slice(0, 20)
+      : typeof data.name === "string"
+        ? sanitizeUsername(data.name).slice(0, 20)
+        : "";
+    if (!token || !playerId || !username) return null;
+
+    const livery = typeof data.livery === "number" && Number.isFinite(data.livery)
+      ? data.livery
+      : this.session?.livery ?? this.data.livery;
+    const expiresAt = typeof data.expiresAt === "number" && Number.isFinite(data.expiresAt)
+      ? data.expiresAt
+      : this.session?.expiresAt || Date.now() + 30 * 86400 * 1000;
+
+    const session: AuthSession = { token, playerId, username, livery, expiresAt };
+    this.session = session;
+    saveAuthSession(session);
+
+    const save = sanitizeSave(data.save);
+    storeSave(save);
+
+    const currentSettings = loadSettings();
+    storeSettings({ ...currentSettings, livery });
+
+    this.data.livery = livery;
+    if (typeof data.saveUpdatedAt === "number" && Number.isFinite(data.saveUpdatedAt)) {
+      this.cloudUpdatedAt = data.saveUpdatedAt;
+    }
+
+    const stats = data.stats && typeof data.stats === "object" ? (data.stats as Record<string, unknown>) : {};
+    const rank = typeof data.rank === "number" && Number.isFinite(data.rank) ? data.rank : null;
+    const totalPlayers = typeof data.totalPlayers === "number" && Number.isFinite(data.totalPlayers) ? data.totalPlayers : 0;
+    const skillScore = typeof stats.skillScore === "number" && Number.isFinite(stats.skillScore)
+      ? stats.skillScore
+      : typeof data.skillScore === "number" && Number.isFinite(data.skillScore)
+        ? data.skillScore
+        : 0;
+
+    this.data.lastRank = rank;
+    this.data.lastTotalPlayers = totalPlayers;
+    this.data.lastSkillScore = skillScore;
+    this.persist();
+
+    this.authStatus = "ready";
+    this.offlineGuest = false;
+    this.source = "online";
+    this.status = "idle";
+    this.message = undefined;
+    this.emit({ save, livery });
+
+    return { session, save, livery, rank, totalPlayers, skillScore };
+  }
+
+  async restoreSession(): Promise<{
+    state: "authenticated" | "unauthenticated" | "offline";
+    session?: AuthSession;
+    save?: Save;
+    livery?: number;
+    rank?: number | null;
+    totalPlayers?: number;
+    skillScore?: number;
+    message?: string;
+  }> {
+    this.authStatus = "checking";
+    this.emit();
+
+    const base = apiBase();
+    if (!base) {
+      this.authStatus = "offline";
+      this.source = "offline";
+      this.emit();
+      return { state: "offline", message: "Leaderboard server is not configured." };
+    }
+
+    const saved = loadAuthSession();
+    if (!saved) {
+      this.session = null;
+      this.authStatus = "unauthenticated";
+      this.emit();
+      return { state: "unauthenticated" };
+    }
+
+    if (saved.expiresAt > 0 && saved.expiresAt <= Date.now()) {
+      this.session = null;
+      saveAuthSession(null);
+      this.authStatus = "unauthenticated";
+      this.emit();
+      return { state: "unauthenticated", message: "Session expired – please sign in." };
+    }
+
+    this.session = saved;
+    try {
+      const res = await fetchJson(`${base}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${saved.token}` },
+      });
+      if (res.ok) {
+        const hydrated = this.hydrateAccount(res.data, saved.token);
+        if (hydrated) {
+          return { state: "authenticated", ...hydrated };
+        }
+      }
+      if (res.status === 401) {
+        this.session = null;
+        saveAuthSession(null);
+        this.authStatus = "unauthenticated";
+        this.emit();
+        return { state: "unauthenticated", message: "Session expired – please sign in." };
+      }
+      this.authStatus = "offline";
+      this.source = "offline";
+      this.emit();
+      return { state: "offline", message: "Could not reach server – check your connection." };
+    } catch {
+      this.authStatus = "offline";
+      this.source = "offline";
+      this.emit();
+      return { state: "offline", message: "Could not reach server – check your connection." };
+    }
+  }
+
+  async register(rawUsername: string, password: string, livery?: number): Promise<AuthResult> {
+    const username = sanitizeUsername(rawUsername);
+    if (username.length < 2 || username.length > 20 || !USERNAME_RE.test(username)) {
+      return { ok: false, status: 400, error: "Username must be 2–20 letters, numbers, spaces, _ or -." };
+    }
+    if (password.length < 6 || password.length > 128) {
+      return { ok: false, status: 400, error: "Password must be 6–128 characters." };
+    }
+    const base = apiBase();
+    if (!base) {
+      return { ok: false, offline: true, error: "Leaderboard server is not configured." };
+    }
+    try {
+      const res = await fetchJson(`${base}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username,
+          password,
+          livery: typeof livery === "number" && Number.isFinite(livery) ? livery : loadSettings().livery,
+        }),
+      });
+      if (!res.ok) {
+        const serverErr = typeof res.data.error === "string" ? res.data.error : "";
+        if (res.status === 409) return { ok: false, status: 409, error: serverErr || "That username is already taken." };
+        if (res.status === 429) return { ok: false, status: 429, error: serverErr || "Too many attempts. Please wait and try again." };
+        return { ok: false, status: res.status, error: serverErr || "Could not create account." };
+      }
+      this.data.pending = [];
+      this.data.local = freshStored().local;
+      const hydrated = this.hydrateAccount(res.data);
+      if (!hydrated) return { ok: false, status: 500, error: "Invalid server response." };
+      return { ok: true, status: res.status };
+    } catch {
+      return { ok: false, offline: true, error: "Could not reach server. Try again or play offline." };
+    }
+  }
+
+  async login(rawUsername: string, password: string): Promise<AuthResult> {
+    const username = sanitizeUsername(rawUsername);
+    if (username.length < 2 || username.length > 20 || !password) {
+      return { ok: false, status: 400, error: "Enter your username and password." };
+    }
+    const base = apiBase();
+    if (!base) {
+      return { ok: false, offline: true, error: "Leaderboard server is not configured." };
+    }
+    try {
+      const res = await fetchJson(`${base}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        const serverErr = typeof res.data.error === "string" ? res.data.error : "";
+        if (res.status === 401) return { ok: false, status: 401, error: "Invalid username or password." };
+        if (res.status === 429) return { ok: false, status: 429, error: serverErr || "Too many attempts. Please wait and try again." };
+        return { ok: false, status: res.status, error: serverErr || "Sign in failed." };
+      }
+      this.data.pending = [];
+      this.data.local = freshStored().local;
+      const hydrated = this.hydrateAccount(res.data);
+      if (!hydrated) return { ok: false, status: 500, error: "Invalid server response." };
+      return { ok: true, status: res.status };
+    } catch {
+      return { ok: false, offline: true, error: "Could not reach server. Try again or play offline." };
+    }
+  }
+
+  enterOfflineGuest(): void {
+    this.session = null;
+    this.offlineGuest = true;
+    this.authStatus = "offline";
+    this.source = "offline";
+    this.status = "skipped-offline";
+    this.message = "Offline mode · unranked";
+    this.emit();
+  }
+
+  async logout(): Promise<void> {
+    if (this.session && this.isConfigured() && !this.offlineGuest) {
+      try {
+        await this.flushCloudSave();
+      } catch {
+        /* best effort */
+      }
+      const base = apiBase();
+      const token = this.session.token;
+      try {
+        await fetchJson(`${base}/api/auth/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        /* best effort */
+      }
+    }
+    if (this.saveTimer !== null) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+    if (this.liveryTimer !== null) { clearTimeout(this.liveryTimer); this.liveryTimer = null; }
+    this.pendingCloudSave = null;
+    this.session = null;
+    this.offlineGuest = false;
+    this.cloudUpdatedAt = 0;
+    this.authStatus = apiBase() ? "unauthenticated" : "offline";
+    this.source = "offline";
+    this.status = "idle";
+    this.message = undefined;
+    this.data = freshStored(loadSettings().livery);
+    saveAuthSession(null);
+    clearLocalSave();
+    saveStored(this.data);
+    this.emit({ save: freshSave() });
+  }
+
+  saveCloud(save: Save, livery: number, immediate = false): void {
+    if (!this.isConfigured() || !this.session || this.offlineGuest) return;
+    this.pendingCloudSave = { save, livery, updatedAt: Math.max(Date.now(), this.cloudUpdatedAt + 1) };
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (immediate) {
+      void this.flushCloudSave();
+      return;
+    }
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.flushCloudSave();
+    }, CLOUD_SAVE_DEBOUNCE_MS);
+  }
+
+  async flushCloudSave(): Promise<void> {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    const pending = this.pendingCloudSave;
+    const base = apiBase();
+    if (!pending || !base || !this.session || this.offlineGuest) return;
+    this.pendingCloudSave = null;
+    try {
+      const res = await fetchJson(`${base}/api/save`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.session.token}`,
+        },
+        body: JSON.stringify({
+          save: {
+            earnings: Math.round(pending.save.earnings * 100) / 100,
+            deliveries: Math.max(0, Math.floor(pending.save.deliveries)),
+            distance: Math.max(0, Math.round(pending.save.distance * 100) / 100),
+            battery: Math.max(0, Math.min(1, pending.save.battery)),
+            health: Math.max(0, Math.min(1, pending.save.health)),
+            history: pending.save.history.slice(0, 20),
+            challenges: pending.save.challenges,
+            livery: pending.livery,
+          },
+          updatedAt: pending.updatedAt,
+        }),
+      });
+      if (res.ok && typeof res.data.saveUpdatedAt === "number") {
+        this.cloudUpdatedAt = res.data.saveUpdatedAt;
+      } else if (res.status === 409 && typeof res.data.saveUpdatedAt === "number") {
+        this.cloudUpdatedAt = res.data.saveUpdatedAt;
+      } else if (res.status === 401) {
+        this.source = "offline";
+        this.emit();
+      } else if (!res.ok) {
+        this.pendingCloudSave = pending;
+      }
+    } catch {
+      this.pendingCloudSave = pending;
+    }
+  }
+
   private localRow(): LeaderboardRow | null {
     const l = this.data.local;
-    if (l.deliveries <= 0 && !this.data.name) return null;
+    if (l.deliveries <= 0 && !this.session) return null;
     const stats = computeSkillScore({
       deliveries: l.deliveries,
       ratingSum: l.ratingSum,
@@ -270,9 +725,9 @@ export class LeaderboardClient {
     });
     return {
       rank: 1,
-      playerId: this.data.playerId ?? "local",
-      name: this.data.name || "You",
-      livery: this.data.livery,
+      playerId: this.session?.playerId ?? "local",
+      name: this.session?.username || "Offline Guest",
+      livery: this.session?.livery ?? this.data.livery,
       skillScore: stats.skillScore,
       avgRating: stats.avgRating,
       deliveries: l.deliveries,
@@ -286,7 +741,7 @@ export class LeaderboardClient {
 
   private buildOfflineBoard(): LeaderboardData {
     if (this.data.cachedBoard) {
-      const pid = this.data.playerId;
+      const pid = this.session?.playerId ?? null;
       const rows = this.data.cachedBoard.rows.map((r) => ({ ...r, isMe: !!pid && r.playerId === pid }));
       return {
         source: "offline",
@@ -306,108 +761,36 @@ export class LeaderboardClient {
     };
   }
 
-  private async ensureRegistered(): Promise<boolean> {
-    const base = apiBase();
-    if (!base || !this.data.name) return false;
-    if (this.data.token && this.data.playerId) return true;
-    try {
-      const res = await fetchJson(`${base}/api/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: this.data.name, livery: this.data.livery }),
-      });
-      if (!res.ok) return false;
-      const playerId = typeof res.data.playerId === "string" ? res.data.playerId : null;
-      const token = typeof res.data.token === "string" ? res.data.token : null;
-      if (!playerId || !token) return false;
-      this.data.playerId = playerId;
-      this.data.token = token;
-      if (typeof res.data.name === "string") this.data.name = sanitizeName(res.data.name).slice(0, 20);
-      this.persist();
-      return true;
-    } catch {
-      return false;
+  /** Kept for compatibility; unique account usernames cannot be renamed arbitrarily. */
+  async setNickname(_rawName: string, livery?: number): Promise<{ ok: boolean; error?: string }> {
+    if (this.session) {
+      if (typeof livery === "number" && Number.isFinite(livery)) this.updateLivery(livery);
+      return { ok: false, error: "Username is locked to your account" };
     }
-  }
-
-  async setNickname(rawName: string, livery?: number): Promise<{ ok: boolean; error?: string }> {
-    const name = sanitizeName(rawName);
-    if (name.length < 2 || name.length > 20) {
-      return { ok: false, error: "Nickname must be 2–20 characters" };
-    }
-    this.data.name = name;
-    if (typeof livery === "number" && Number.isFinite(livery)) this.data.livery = livery;
-    this.persist();
-    if (this.status === "needs-name") {
-      this.status = "idle";
-      this.message = undefined;
-    }
-    this.emit();
-
-    const base = apiBase();
-    if (!base) {
-      this.setStatus(this.data.local.deliveries > 0 ? "queued-offline" : "idle", undefined, "offline");
-      return { ok: true };
-    }
-
-    try {
-      if (!this.data.token || !this.data.playerId) {
-        const ok = await this.ensureRegistered();
-        if (ok) {
-          this.source = "online";
-          this.emit();
-          await this.sync();
-        } else {
-          this.setStatus("queued-offline", "Saved locally – will sync when online", "offline");
-        }
-      } else {
-        const res = await fetchJson(`${base}/api/profile`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${this.data.token}`,
-          },
-          body: JSON.stringify({ name: this.data.name, livery: this.data.livery }),
-        });
-        if (res.ok) {
-          this.source = "online";
-          this.emit();
-          await this.sync();
-        } else if (res.status === 401) {
-          this.data.token = null;
-          this.data.playerId = null;
-          this.persist();
-          if (await this.ensureRegistered()) {
-            this.source = "online";
-            this.emit();
-            await this.sync();
-          }
-        } else {
-          this.setStatus("offline" === this.source ? "queued-offline" : "idle", undefined);
-        }
-      }
-    } catch {
-      this.setStatus("queued-offline", "Saved locally – will sync when online", "offline");
-    }
-    return { ok: true };
+    return { ok: false, error: "Sign in to claim a unique username" };
   }
 
   updateLivery(livery: number) {
-    if (!Number.isFinite(livery) || this.data.livery === livery) return;
+    if (!Number.isFinite(livery)) return;
+    if (this.session && this.session.livery === livery && this.data.livery === livery) return;
     this.data.livery = livery;
+    if (this.session) {
+      this.session = { ...this.session, livery };
+      saveAuthSession(this.session);
+    }
     this.persist();
     this.emit();
-    if (!this.isConfigured() || !this.data.token || !this.data.name) return;
+    if (!this.isConfigured() || !this.session || this.offlineGuest) return;
     if (this.liveryTimer !== null) clearTimeout(this.liveryTimer);
     this.liveryTimer = setTimeout(() => {
       this.liveryTimer = null;
       const base = apiBase();
-      if (!base || !this.data.token) return;
+      if (!base || !this.session) return;
       void fetchJson(`${base}/api/profile`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${this.data.token}`,
+          Authorization: `Bearer ${this.session.token}`,
         },
         body: JSON.stringify({ livery: this.data.livery }),
       }).catch(() => { /* best effort */ });
@@ -423,14 +806,14 @@ export class LeaderboardClient {
     }
     try {
       const params = new URLSearchParams({ limit: String(limit) });
-      if (this.data.playerId) params.set("playerId", this.data.playerId);
+      if (this.session?.playerId) params.set("playerId", this.session.playerId);
       const res = await fetchJson(`${base}/api/leaderboard?${params.toString()}`);
       if (!res.ok || !Array.isArray(res.data.rows)) {
         this.source = "offline";
         this.emit();
         return this.buildOfflineBoard();
       }
-      const pid = this.data.playerId;
+      const pid = this.session?.playerId ?? null;
       const rows = (res.data.rows as LeaderboardRow[]).map((r) => ({
         ...r,
         isMe: !!pid && r.playerId === pid,
@@ -484,15 +867,15 @@ export class LeaderboardClient {
     this.persist();
   }
 
-  private async submitOne(run: LeaderboardRunPayload): Promise<"ok" | "retry" | "reauth" | "drop"> {
+  private async submitOne(run: LeaderboardRunPayload): Promise<"ok" | "retry" | "unauth" | "drop"> {
     const base = apiBase();
-    if (!base || !this.data.token) return "retry";
+    if (!base || !this.session?.token) return "retry";
     try {
       const res = await fetchJson(`${base}/api/score`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${this.data.token}`,
+          Authorization: `Bearer ${this.session.token}`,
         },
         body: JSON.stringify({
           mode: run.mode,
@@ -510,7 +893,7 @@ export class LeaderboardClient {
         this.applyScoreResponse(res.data);
         return "ok";
       }
-      if (res.status === 401) return "reauth";
+      if (res.status === 401) return "unauth";
       if (res.status === 429 || res.status >= 500) return "retry";
       return "drop";
     } catch {
@@ -523,32 +906,28 @@ export class LeaderboardClient {
       this.setStatus("skipped-observe", "Observe mode is unranked");
       return;
     }
-    this.applyLocalRun(run);
-    if (!this.data.name) {
-      this.enqueue(run);
-      this.setStatus("needs-name", "Set a nickname to join Table Toppers", this.isConfigured() ? this.source : "offline");
+    if (run.mode === "training") {
+      this.setStatus("skipped-observe", "Training mode is unranked");
       return;
     }
+    if (this.offlineGuest || !this.session) {
+      this.applyLocalRun(run);
+      this.setStatus("skipped-offline", "Offline mode · unranked", "offline");
+      return;
+    }
+    this.applyLocalRun(run);
     if (!this.isConfigured()) {
-      this.setStatus("queued-offline", "Saved locally (local preview)", "offline");
+      this.setStatus("queued-offline", "Offline preview · unranked", "offline");
       return;
     }
     this.setStatus("submitting", "Submitting to Table Toppers…");
-    const reg = await this.ensureRegistered();
-    if (!reg) {
-      this.enqueue(run);
-      this.setStatus("queued-offline", "Offline – queued for sync", "offline");
-      return;
-    }
     const outcome = await this.submitOne(run);
     if (outcome === "ok") {
       this.setStatus("submitted", undefined, "online");
       if (this.data.pending.length > 0) void this.sync();
-    } else if (outcome === "reauth") {
-      this.data.token = null;
-      this.data.playerId = null;
+    } else if (outcome === "unauth") {
       this.enqueue(run);
-      this.setStatus("queued-offline", "Offline – queued for sync", "offline");
+      this.setStatus("error", "Session expired – sign in to sync", "offline");
     } else if (outcome === "retry") {
       this.enqueue(run);
       this.setStatus("queued-offline", "Offline – queued for sync", "offline");
@@ -558,15 +937,9 @@ export class LeaderboardClient {
   }
 
   async sync(): Promise<void> {
-    if (this.syncing || !this.isConfigured() || !this.data.name || this.data.pending.length === 0) return;
+    if (this.syncing || !this.isConfigured() || !this.session || this.offlineGuest || this.data.pending.length === 0) return;
     this.syncing = true;
     try {
-      const reg = await this.ensureRegistered();
-      if (!reg) {
-        this.source = "offline";
-        this.emit();
-        return;
-      }
       let sent = 0;
       while (this.data.pending.length > 0) {
         const next = this.data.pending[0];
@@ -578,11 +951,10 @@ export class LeaderboardClient {
         } else if (outcome === "drop") {
           this.data.pending.shift();
           this.persist();
-        } else if (outcome === "reauth") {
-          this.data.token = null;
-          this.data.playerId = null;
-          this.persist();
-          break;
+        } else if (outcome === "unauth") {
+          this.source = "offline";
+          this.emit();
+          return;
         } else {
           this.source = "offline";
           this.emit();
@@ -602,5 +974,12 @@ export class LeaderboardClient {
       clearTimeout(this.liveryTimer);
       this.liveryTimer = null;
     }
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
   }
 }
+
+/** Shared singleton used by PlayerAuthGate (pre-mount) and Engine. */
+export const authClient = new LeaderboardClient();

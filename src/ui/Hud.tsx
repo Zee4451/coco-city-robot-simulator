@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Engine } from "../engine/engine";
 import { useUI } from "../engine/store";
 import { STAGE_TEXT } from "../gameplay/missions";
@@ -81,15 +81,18 @@ export function PerfOverlay() {
   );
 }
 
-function ResultRankStrip({ engine }: { engine: Engine }) {
+function ResultRankStrip() {
   const lb = useUI((s) => s.leaderboard);
-  const [name, setName] = useState(lb.name);
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState("");
 
-  useEffect(() => { setName(lb.name); }, [lb.name]);
+  if (lb.offlineGuest) {
+    return (
+      <div className="mt-3 rounded-lg bg-white/6 px-3 py-1.5 text-xs text-slate-400 ring-1 ring-white/10">
+        Offline mode · unranked
+      </div>
+    );
+  }
 
-  if (lb.status === "idle") return null;
+  if (lb.status === "idle" || lb.status === "needs-name") return null;
 
   if (lb.status === "skipped-observe") {
     return (
@@ -126,42 +129,7 @@ function ResultRankStrip({ engine }: { engine: Engine }) {
     );
   }
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const cleaned = name.trim();
-    if (cleaned.length < 2 || cleaned.length > 20) {
-      setErr("Use 2–20 characters.");
-      return;
-    }
-    setSaving(true);
-    setErr("");
-    try {
-      const res = await engine.leaderboard.setNickname(cleaned);
-      if (!res.ok) setErr(res.error ?? "Could not save nickname.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form onSubmit={submit} className="mt-3 rounded-lg bg-white/6 p-2 text-left ring-1 ring-white/10">
-      <div className="flex gap-1.5">
-        <input
-          type="text"
-          maxLength={20}
-          value={name}
-          placeholder="Nickname (2–20 chars)"
-          onChange={(e) => { setName(e.target.value); if (err) setErr(""); }}
-          onKeyDown={(e) => e.stopPropagation()}
-          className="min-w-0 flex-1 rounded-md bg-slate-900/90 px-2 py-1 text-xs text-white placeholder-slate-500 ring-1 ring-white/15 focus:outline-none focus:ring-pink-400/70"
-        />
-        <Btn tone="active" type="submit" disabled={saving} className="px-2.5 py-1 text-xs">
-          {saving ? "…" : "Join Toppers"}
-        </Btn>
-      </div>
-      {err && <div className="mt-1 text-[10px] text-rose-300">{err}</div>}
-    </form>
-  );
+  return null;
 }
 
 export function Hud({ engine }: { engine: Engine }) {
@@ -411,7 +379,7 @@ export function Hud({ engine }: { engine: Engine }) {
               <span className="text-slate-400">Collisions</span><span className="text-right">{result.collisions}</span>
               <span className="text-slate-400">Fee + tip</span><span className="text-right font-bold text-emerald-300">${result.pay.toFixed(2)} + ${result.tip.toFixed(2)}</span>
             </div>
-            <ResultRankStrip engine={engine} />
+            <ResultRankStrip />
             <div className="mt-4 flex gap-2">
               <Btn tone="primary" className="flex-1" onClick={() => { useUI.setState({ result: null }); engine.offer(); }}>Next order</Btn>
               <Btn onClick={() => { useUI.setState({ result: null }); engine.navigateTo(engine.hub.x, engine.hub.z); }}>Return to hub</Btn>

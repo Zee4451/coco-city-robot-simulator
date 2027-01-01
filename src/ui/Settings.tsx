@@ -86,8 +86,9 @@ export function Controls() {
 }
 
 export function SettingsPanel({ engine }: { engine: Engine }) {
-  const s = useUI((x) => x.settings), time = useUI((x) => x.time), weather = useUI((x) => x.weather), controls = useUI((x) => x.controls);
+  const s = useUI((x) => x.settings), time = useUI((x) => x.time), weather = useUI((x) => x.weather), controls = useUI((x) => x.controls), lb = useUI((x) => x.leaderboard);
   const [rebind, setRebind] = useState<Action | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
   const set = (patch: Partial<Settings>) => engine.applySettings({ ...useUI.getState().settings, ...patch });
 
   useEffect(() => {
@@ -149,6 +150,28 @@ export function SettingsPanel({ engine }: { engine: Engine }) {
 
   return (
     <div className="space-y-2.5">
+      <Label>Account</Label>
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-white/6 px-3 py-2 ring-1 ring-white/10">
+        <div className="min-w-0 text-sm">
+          {lb.authenticated && lb.username ? (
+            <span className="font-bold text-white">@{lb.username}</span>
+          ) : (
+            <span className="text-slate-300">Offline Guest</span>
+          )}
+        </div>
+        <Btn
+          className="shrink-0 px-2.5 py-1 text-xs"
+          disabled={loggingOut}
+          onClick={() => {
+            if (loggingOut) return;
+            setLoggingOut(true);
+            void engine.logout();
+          }}
+        >
+          {loggingOut ? "Signing out…" : lb.authenticated ? "Switch Account / Log out" : "Sign in"}
+        </Btn>
+      </div>
+
       <Label>Graphics</Label>
       <Row label="Quality profile">
         <select className={select} value={s.quality} onChange={(e) => set({ quality: e.target.value as Quality })}>

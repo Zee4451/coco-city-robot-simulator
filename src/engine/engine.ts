@@ -25,7 +25,7 @@ import { CHALLENGES, makeMission, score, type CargoAction, type Challenge } from
 import { AudioSystem } from "./audio";
 import { getFppLayout, type FppRect } from "./fppLayout";
 import { Input } from "./input";
-import { LeaderboardClient } from "./leaderboard";
+import { authClient, type LeaderboardClient } from "./leaderboard";
 import { PROFILES, storeSave, storeSettings, freshSave, type Action, type Profile, type Quality, type Settings } from "./settings";
 import { detectTouchDevice, useUI, type DriveMode, type GameMode, type Telemetry, type ViewMode } from "./store";
 
@@ -125,7 +125,8 @@ export class Engine {
     this.bootedQuality = settings.quality;
     this.profile = PROFILES[settings.quality];
     this.distance = useUI.getState().save.distance;
-    this.leaderboard = new LeaderboardClient((leaderboard) => useUI.setState({ leaderboard }), settings.livery);
+    this.leaderboard = authClient;
+    this.leaderboard.attach((leaderboard) => useUI.setState({ leaderboard }), settings.livery);
     await step(0.05, "Initialising physics engine");
     await RAPIER.init();
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -870,6 +871,12 @@ export class Engine {
     useUI.setState({ save });
     this.battery.level = 1;
     storeSave(save);
+    this.leaderboard?.saveCloud(save, useUI.getState().settings.livery, true);
+  }
+
+  async logout() {
+    await this.leaderboard?.logout();
+    location.reload();
   }
 
   private persist() {
@@ -877,6 +884,7 @@ export class Engine {
     const save = { ...s.save, battery: this.battery.level, distance: this.distance };
     useUI.setState({ save });
     storeSave(save);
+    this.leaderboard?.saveCloud(save, s.settings.livery);
   }
 
   private action(a: Action | "pause") {
@@ -930,7 +938,13 @@ export class Engine {
     storeSettings(s);
     this.audio.setVolume(s.volume);
     this.model.setLivery(s.livery);
-    this.leaderboard?.updateLivery(s.livery);
+    if (this.leaderboard) {
+      const prevLivery = this.leaderboard.getStoredSession()?.livery;
+      this.leaderboard.updateLivery(s.livery);
+      if (prevLivery !== undefined && prevLivery !== s.livery) {
+        this.leaderboard.saveCloud(useUI.getState().save, s.livery);
+      }
+    }
     this.camera.fov = s.fov;
     this.resize();
     this.syncControls();
@@ -954,7 +968,10 @@ export class Engine {
   };
 
   private visibility = () => {
-    if (document.hidden && useUI.getState().screen === "playing") this.pause(true);
+    if (document.hidden) {
+      void this.leaderboard?.flushCloudSave();
+      if (useUI.getState().screen === "playing") this.pause(true);
+    }
   };
 
   // ---------------- simulation ----------------
