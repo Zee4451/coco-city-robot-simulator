@@ -1,4 +1,9 @@
-// Zero-dependency Cloudflare Worker + D1 backend for Coco City accounts, cloud saves, and Top Operators leaderboard.
+// Zero-dependency Cloudflare Worker + D1 + SQLite Durable Object backend for Coco City accounts, cloud saves, Top Operators leaderboard, and Smash Kart Battle Arena.
+import {
+  ArenaSim,
+  MAX_ROOM_PLAYERS,
+  type BattleSnapshot,
+} from "../../src/arena/shared";
 
 interface D1Result<T = unknown> {
   results: T[];
@@ -22,8 +27,37 @@ interface D1Database {
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
 }
 
+interface DurableObjectId {
+  toString(): string;
+}
+
+interface DurableObjectStub {
+  fetch(request: Request | string, init?: RequestInit): Promise<Response>;
+}
+
+interface DurableObjectNamespace {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): DurableObjectStub;
+}
+
+interface HibernatableWebSocket extends WebSocket {
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
+}
+
+interface DurableObjectState {
+  acceptWebSocket(ws: WebSocket, tags?: string[]): void;
+  getWebSockets(tag?: string): HibernatableWebSocket[];
+}
+
+interface WebSocketPairCtor {
+  new (): { 0: WebSocket; 1: WebSocket };
+}
+declare const WebSocketPair: WebSocketPairCtor;
+
 export interface Env {
   DB: D1Database;
+  BATTLE_ROOM: DurableObjectNamespace;
 }
 
 interface PlayerRow {
@@ -1199,6 +1233,567 @@ async function handleLeaderboard(request: Request, env: Env, url: URL): Promise<
   });
 }
 
+interface BattleLeaderboardDbRow {
+  player_id: string;
+  name: string;
+  livery: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  matches: number;
+  damage_dealt: number;
+}
+
+interface WsAttachment {
+  playerId: string | null;
+  username: string | null;
+  livery: number;
+  authed: boolean;
+  authDeadline: number;
+  quick: boolean;
+  botsEnabled: boolean;
+}
+
+const DEFAULT_BATTLE_ROOM = "QUICK1";
+const BATTLE_ROOM_RE = /^[A-Z0-9]{4,8}$/;
+const BATTLE_TICK_MS = 50; // 20 Hz
+const BATTLE_AUTH_TIMEOUT_MS = 3500;
+const QUICK_AUTO_START_MS = 2000;
+
+function sanitizeRoomCode(raw: string | null): string {
+  if (!raw) return DEFAULT_BATTLE_ROOM;
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return BATTLE_ROOM_RE.test(cleaned) ? cleaned : DEFAULT_BATTLE_ROOM;
+}
+
+async function authenticateToken(token: string, db: D1Database): Promise<PlayerRow | null> {
+  if (!/^[a-fA-F0-9]{64}$/.test(token)) return null;
+  const tokenHash = await sha256Hex(token.toLowerCase());
+  const now = Date.now();
+  return db
+    .prepare(
+      `SELECT
+         p.id, p.name, p.username_norm, p.password_hash, p.password_salt, p.password_iters,
+         p.livery, p.deliveries, p.earnings, p.rating_sum, p.on_time_count, p.clean_runs,
+         p.distance_m, p.save_json, p.save_updated_at, p.last_run_at, p.updated_at
+       FROM sessions s
+       INNER JOIN players p ON p.id = s.player_id
+       WHERE s.token_hash = ? AND s.expires_at > ? AND p.password_hash IS NOT NULL`
+    )
+    .bind(tokenHash, now)
+    .first<PlayerRow>();
+}
+
+function clampUnit(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(-1, Math.min(1, value));
+}
+
+function safeSend(ws: WebSocket, payload: unknown): void {
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // Socket may already be closing/closed.
+  }
+}
+
+function safeClose(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Already closed.
+  }
+}
+
+async function handleBattleLeaderboard(request: Request, env: Env, url: URL): Promise<Response> {
+  const limitParam = url.searchParams.get("limit");
+  let limit = 50;
+  if (limitParam !== null) {
+    const parsed = Number.parseInt(limitParam, 10);
+    if (Number.isFinite(parsed)) {
+      limit = Math.max(1, Math.min(100, parsed));
+    }
+  }
+
+  const res = await env.DB.prepare(
+    `SELECT
+       bs.player_id,
+       p.name,
+       p.livery,
+       bs.wins,
+       bs.kills,
+       bs.deaths,
+       bs.matches,
+       bs.damage_dealt
+     FROM battle_stats bs
+     INNER JOIN players p ON p.id = bs.player_id
+     WHERE p.password_hash IS NOT NULL
+     ORDER BY bs.wins DESC, bs.kills DESC, (bs.kills - bs.deaths) DESC, bs.updated_at ASC
+     LIMIT ?`
+  )
+    .bind(limit)
+    .all<BattleLeaderboardDbRow>();
+
+  const totalRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt
+     FROM battle_stats bs
+     INNER JOIN players p ON p.id = bs.player_id
+     WHERE p.password_hash IS NOT NULL`
+  ).first<{ cnt: number }>();
+
+  const rows = res.results.map((r, i) => ({
+    rank: i + 1,
+    playerId: r.player_id,
+    name: r.name,
+    livery: r.livery,
+    wins: r.wins,
+    kills: r.kills,
+    deaths: r.deaths,
+    matches: r.matches,
+    damageDealt: r.damage_dealt,
+    kdDiff: r.kills - r.deaths,
+  }));
+
+  return jsonResponse(request, {
+    rows,
+    totalPlayers: Number(totalRow?.cnt ?? rows.length),
+    updatedAt: Date.now(),
+  });
+}
+
+async function handleBattleWsUpgrade(request: Request, env: Env, url: URL): Promise<Response> {
+  const upgrade = request.headers.get("Upgrade");
+  if (!upgrade || upgrade.toLowerCase() !== "websocket") {
+    return errorResponse(request, "Expected WebSocket upgrade", 426);
+  }
+  const origin = request.headers.get("Origin");
+  if (origin && !ALLOWED_ORIGIN_RE.test(origin)) {
+    return errorResponse(request, "Origin not allowed", 403);
+  }
+
+  const roomCode = sanitizeRoomCode(url.searchParams.get("room"));
+  const stub = env.BATTLE_ROOM.get(env.BATTLE_ROOM.idFromName(roomCode));
+  return stub.fetch(request);
+}
+
+export class BattleRoom {
+  private readonly state: DurableObjectState;
+  private readonly env: Env;
+  private sim: ArenaSim;
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private autoStartTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTickAt = 0;
+  private statsPersisted = false;
+  private quickMode = false;
+  private botsEnabled = true;
+  private hostId: string | null = null;
+
+  constructor(state: DurableObjectState, env: Env) {
+    this.state = state;
+    this.env = env;
+    this.sim = new ArenaSim({ botsEnabled: true, targetPlayers: MAX_ROOM_PLAYERS });
+  }
+
+  private getAttachment(ws: HibernatableWebSocket): WsAttachment {
+    const raw = ws.deserializeAttachment();
+    if (raw && typeof raw === "object") {
+      return raw as WsAttachment;
+    }
+    return {
+      playerId: null,
+      username: null,
+      livery: DEFAULT_LIVERY,
+      authed: false,
+      authDeadline: 0,
+      quick: false,
+      botsEnabled: true,
+    };
+  }
+
+  private getAuthedSockets(): { ws: HibernatableWebSocket; att: WsAttachment }[] {
+    const out: { ws: HibernatableWebSocket; att: WsAttachment }[] = [];
+    for (const ws of this.state.getWebSockets()) {
+      const att = this.getAttachment(ws);
+      if (att.authed && att.playerId && att.username) {
+        out.push({ ws, att });
+      }
+    }
+    return out;
+  }
+
+  private addHumanToSim(playerId: string, username: string, livery: number): void {
+    const snap = this.sim.getSnapshot();
+    const alreadyPresent = snap.players.some((p) => p.id === playerId);
+    if (!alreadyPresent && snap.players.length >= MAX_ROOM_PLAYERS) {
+      const bot = snap.players.find((p) => p.bot);
+      if (bot) this.sim.removePlayer(bot.id);
+    }
+    this.sim.addPlayer(playerId, username, livery, false);
+    if (this.botsEnabled) {
+      this.sim.fillBots(MAX_ROOM_PLAYERS);
+    }
+  }
+
+  private ensureLobbySynced(): void {
+    const authed = this.getAuthedSockets();
+    const snap = this.sim.getSnapshot();
+    const present = new Set(snap.players.filter((p) => !p.bot).map((p) => p.id));
+    for (const { att } of authed) {
+      if (att.playerId && att.username && !present.has(att.playerId)) {
+        this.quickMode = att.quick;
+        this.botsEnabled = att.botsEnabled;
+        this.addHumanToSim(att.playerId, att.username, att.livery);
+        if (!this.hostId) this.hostId = att.playerId;
+      }
+    }
+    if (this.hostId && !authed.some((a) => a.att.playerId === this.hostId)) {
+      this.hostId = authed[0]?.att.playerId ?? null;
+    }
+  }
+
+  private stopTimers(): void {
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+    if (this.autoStartTimer !== null) {
+      clearTimeout(this.autoStartTimer);
+      this.autoStartTimer = null;
+    }
+  }
+
+  private broadcast(payload: unknown): void {
+    const encoded = JSON.stringify(payload);
+    for (const { ws } of this.getAuthedSockets()) {
+      try {
+        ws.send(encoded);
+      } catch {
+        // Ignore broken sockets; close handler cleans up.
+      }
+    }
+  }
+
+  private broadcastSnapshot(): BattleSnapshot {
+    const snap = this.sim.getSnapshot();
+    snap.hostId = this.hostId;
+    snap.botsEnabled = this.botsEnabled;
+    this.broadcast({ type: "snapshot", data: snap });
+    return snap;
+  }
+
+  private startMatch(): void {
+    if (this.autoStartTimer !== null) {
+      clearTimeout(this.autoStartTimer);
+      this.autoStartTimer = null;
+    }
+    this.statsPersisted = false;
+    this.sim.setBotsEnabled(this.botsEnabled, MAX_ROOM_PLAYERS);
+    this.sim.startMatch();
+    this.lastTickAt = Date.now();
+    this.broadcastSnapshot();
+    if (this.tickTimer !== null) clearInterval(this.tickTimer);
+    this.tickTimer = setInterval(() => this.tick(), BATTLE_TICK_MS);
+  }
+
+  private tick(): void {
+    const authed = this.getAuthedSockets();
+    if (authed.length === 0) {
+      this.stopTimers();
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, targetPlayers: MAX_ROOM_PLAYERS });
+      this.hostId = null;
+      return;
+    }
+
+    const now = Date.now();
+    const dt = Math.min(0.1, Math.max(0.01, (now - this.lastTickAt) / 1000));
+    this.lastTickAt = now;
+
+    const events = this.sim.step(dt);
+    if (events.length > 0) {
+      this.broadcast({ type: "events", events });
+    }
+    const snap = this.broadcastSnapshot();
+
+    if (snap.phase === "ended") {
+      this.stopTimers();
+      if (!this.statsPersisted) {
+        this.statsPersisted = true;
+        void this.persistBattleStats(snap);
+      }
+    }
+  }
+
+  private async persistBattleStats(snap: BattleSnapshot): Promise<void> {
+    try {
+      const standings = (snap.standings ?? this.sim.getStandings()).filter((s) => !s.bot);
+      if (standings.length === 0) return;
+
+      const now = Date.now();
+      const statements: D1PreparedStatement[] = [];
+      for (const s of standings) {
+        const won = s.rank === 1 && (s.kills > 0 || standings.length >= 2) ? 1 : 0;
+        statements.push(
+          this.env.DB.prepare(
+            `INSERT INTO battle_stats (player_id, wins, kills, deaths, matches, damage_dealt, updated_at)
+             VALUES (?, ?, ?, ?, 1, ?, ?)
+             ON CONFLICT(player_id) DO UPDATE SET
+               wins = battle_stats.wins + excluded.wins,
+               kills = battle_stats.kills + excluded.kills,
+               deaths = battle_stats.deaths + excluded.deaths,
+               matches = battle_stats.matches + 1,
+               damage_dealt = battle_stats.damage_dealt + excluded.damage_dealt,
+               updated_at = excluded.updated_at`
+          ).bind(s.id, won, s.kills, s.deaths, Math.max(0, Math.round(s.damageDealt)), now)
+        );
+      }
+      await this.env.DB.batch(statements);
+    } catch (err) {
+      console.error("Failed to persist battle_stats:", err);
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const upgrade = request.headers.get("Upgrade");
+    if (!upgrade || upgrade.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+    const origin = request.headers.get("Origin");
+    if (origin && !ALLOWED_ORIGIN_RE.test(origin)) {
+      return new Response("Origin not allowed", { status: 403 });
+    }
+
+    this.ensureLobbySynced();
+    const authedCount = this.getAuthedSockets().length;
+    if (authedCount >= MAX_ROOM_PLAYERS) {
+      return new Response(JSON.stringify({ error: "Room is full" }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const url = new URL(request.url);
+    const quick = url.searchParams.get("quick") === "1" || url.searchParams.get("quick") === "true";
+    const botsParam = url.searchParams.get("bots");
+    const botsEnabled = quick ? true : botsParam !== "0" && botsParam !== "false";
+
+    if (authedCount === 0) {
+      this.quickMode = quick;
+      this.botsEnabled = botsEnabled;
+      this.sim.setBotsEnabled(botsEnabled, MAX_ROOM_PLAYERS);
+    }
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1] as HibernatableWebSocket;
+    this.state.acceptWebSocket(server);
+
+    const attachment: WsAttachment = {
+      playerId: null,
+      username: null,
+      livery: DEFAULT_LIVERY,
+      authed: false,
+      authDeadline: Date.now() + BATTLE_AUTH_TIMEOUT_MS,
+      quick: this.quickMode,
+      botsEnabled: this.botsEnabled,
+    };
+    server.serializeAttachment(attachment);
+
+    setTimeout(() => {
+      try {
+        const cur = this.getAttachment(server);
+        if (!cur.authed) {
+          safeClose(server, 4001, "Auth timeout");
+        }
+      } catch {
+        // Already closed.
+      }
+    }, BATTLE_AUTH_TIMEOUT_MS + 100);
+
+    return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+  }
+
+  async webSocketMessage(ws: HibernatableWebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string" || message.length > 4096) return;
+
+    let msg: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(message);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      msg = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = msg.type;
+    const att = this.getAttachment(ws);
+
+    if (!att.authed) {
+      if (Date.now() > att.authDeadline) {
+        safeClose(ws, 4001, "Auth timeout");
+        return;
+      }
+      if (type !== "auth" || typeof msg.token !== "string") {
+        safeSend(ws, { type: "error", error: "Authentication required" });
+        safeClose(ws, 4001, "Authentication required");
+        return;
+      }
+
+      const player = await authenticateToken(msg.token.trim(), this.env.DB);
+      if (!player) {
+        safeSend(ws, { type: "error", error: "Unauthorized" });
+        safeClose(ws, 4001, "Unauthorized");
+        return;
+      }
+
+      this.ensureLobbySynced();
+
+      // Disconnect stale duplicate connection for the same player.
+      for (const existing of this.getAuthedSockets()) {
+        if (existing.att.playerId === player.id && existing.ws !== ws) {
+          safeClose(existing.ws, 4000, "Connected elsewhere");
+        }
+      }
+
+      const nextAtt: WsAttachment = {
+        playerId: player.id,
+        username: player.name,
+        livery: player.livery,
+        authed: true,
+        authDeadline: 0,
+        quick: this.quickMode,
+        botsEnabled: this.botsEnabled,
+      };
+      ws.serializeAttachment(nextAtt);
+
+      if (!this.hostId) this.hostId = player.id;
+      if (this.quickMode) {
+        this.botsEnabled = true;
+      }
+      this.addHumanToSim(player.id, player.name, player.livery);
+
+      safeSend(ws, {
+        type: "authed",
+        playerId: player.id,
+        username: player.name,
+        livery: player.livery,
+        hostId: this.hostId,
+        quick: this.quickMode,
+        botsEnabled: this.botsEnabled,
+      });
+
+      const snap = this.broadcastSnapshot();
+      if (this.quickMode && snap.phase === "lobby" && this.autoStartTimer === null) {
+        this.autoStartTimer = setTimeout(() => {
+          this.autoStartTimer = null;
+          if (this.getAuthedSockets().length > 0 && this.sim.getSnapshot().phase === "lobby") {
+            this.startMatch();
+          }
+        }, QUICK_AUTO_START_MS);
+      }
+      return;
+    }
+
+    const playerId = att.playerId;
+    if (!playerId) return;
+
+    this.ensureLobbySynced();
+
+    if (type === "ping") {
+      safeSend(ws, { type: "pong", t: Date.now() });
+      return;
+    }
+
+    if (type === "input") {
+      this.sim.setInput(playerId, {
+        throttle: clampUnit(msg.throttle),
+        steer: clampUnit(msg.steer),
+        boost: Boolean(msg.boost),
+      });
+      return;
+    }
+
+    if (type === "fire") {
+      const events = this.sim.fire(playerId);
+      if (events.length > 0) {
+        this.broadcast({ type: "events", events });
+      }
+      return;
+    }
+
+    if (type === "ready") {
+      const ready = Boolean(msg.ready);
+      this.sim.setReady(playerId, ready);
+      const snap = this.broadcastSnapshot();
+      if (snap.phase === "lobby") {
+        const humans = snap.players.filter((p) => !p.bot);
+        const allReady = humans.length > 0 && humans.every((p) => p.ready);
+        if ((this.quickMode && ready) || (allReady && (humans.length >= 2 || this.botsEnabled))) {
+          this.startMatch();
+        }
+      }
+      return;
+    }
+
+    if (type === "setBots") {
+      if (playerId !== this.hostId) return;
+      const snap = this.sim.getSnapshot();
+      if (snap.phase !== "lobby" && snap.phase !== "ended") return;
+      this.botsEnabled = Boolean(msg.enabled);
+      this.sim.setBotsEnabled(this.botsEnabled, MAX_ROOM_PLAYERS);
+      this.broadcastSnapshot();
+      return;
+    }
+
+    if (type === "start") {
+      const snap = this.sim.getSnapshot();
+      if (snap.phase !== "lobby" && snap.phase !== "ended") return;
+      const humans = snap.players.filter((p) => !p.bot);
+      const allReady = humans.length > 0 && humans.every((p) => p.ready);
+      if (playerId !== this.hostId && !allReady) return;
+      this.startMatch();
+      return;
+    }
+  }
+
+  private handleDisconnect(ws: HibernatableWebSocket): void {
+    const att = this.getAttachment(ws);
+    if (!att.authed || !att.playerId) return;
+
+    // Only remove player if no newer duplicate socket owns this playerId.
+    const stillConnected = this.getAuthedSockets().some(
+      (s) => s.att.playerId === att.playerId && s.ws !== ws
+    );
+    if (stillConnected) return;
+
+    this.sim.removePlayer(att.playerId);
+    const remaining = this.getAuthedSockets().filter((s) => s.ws !== ws);
+    if (remaining.length === 0) {
+      this.stopTimers();
+      this.hostId = null;
+      this.statsPersisted = false;
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, targetPlayers: MAX_ROOM_PLAYERS });
+      return;
+    }
+
+    if (this.hostId === att.playerId) {
+      this.hostId = remaining[0].att.playerId;
+    }
+    const snapAfter = this.sim.getSnapshot();
+    if (this.botsEnabled && (snapAfter.phase === "lobby" || snapAfter.phase === "ended")) {
+      this.sim.fillBots(MAX_ROOM_PLAYERS);
+    }
+    this.broadcastSnapshot();
+  }
+
+  async webSocketClose(ws: HibernatableWebSocket): Promise<void> {
+    this.handleDisconnect(ws);
+  }
+
+  async webSocketError(ws: HibernatableWebSocket): Promise<void> {
+    this.handleDisconnect(ws);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -1238,6 +1833,12 @@ export default {
       }
       if (path === "/api/leaderboard" && request.method === "GET") {
         return await handleLeaderboard(request, env, url);
+      }
+      if (path === "/api/battle/ws" && request.method === "GET") {
+        return await handleBattleWsUpgrade(request, env, url);
+      }
+      if (path === "/api/battle/leaderboard" && request.method === "GET") {
+        return await handleBattleLeaderboard(request, env, url);
       }
       return errorResponse(request, "Not found", 404);
     } catch (err) {

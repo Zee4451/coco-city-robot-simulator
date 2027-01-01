@@ -8,6 +8,7 @@ import { MapView } from "./ui/MapView";
 import { Btn, Panel } from "./ui/common";
 import { PasswordGate } from "./ui/PasswordGate";
 import { PlayerAuthGate } from "./ui/PlayerAuthGate";
+import { BattleView } from "./ui/BattleView";
 
 class Boundary extends Component<{ children: ReactNode }, { error: string }> {
   state = { error: "" };
@@ -44,7 +45,7 @@ function MapOverlay({ engine }: { engine: Engine }) {
   );
 }
 
-function Game() {
+function Game({ onEnterBattle }: { onEnterBattle: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
   const screen = useUI((s) => s.screen), progress = useUI((s) => s.progress), text = useUI((s) => s.loadingText);
@@ -69,7 +70,7 @@ function Game() {
       <div ref={host} className="absolute inset-0" />
       {engine && screen !== "loading" && (
         <div className="pointer-events-none absolute left-0 top-0" style={{ width: `${100 / uiScale}%`, height: `${100 / uiScale}%`, transform: `scale(${uiScale})`, transformOrigin: "0 0" }}>
-          {screen === "menu" && <div className="pointer-events-auto absolute inset-0"><Menu engine={engine} /></div>}
+          {screen === "menu" && <div className="pointer-events-auto absolute inset-0"><Menu engine={engine} onEnterBattle={onEnterBattle} /></div>}
           {(screen === "playing" || screen === "paused") && <Hud engine={engine} />}
           {screen === "playing" && panel === "dashboard" && <div className="pointer-events-auto absolute inset-0"><Dashboard engine={engine} /></div>}
           {screen === "playing" && panel === "map" && <div className="pointer-events-auto absolute inset-0"><MapOverlay engine={engine} /></div>}
@@ -89,6 +90,13 @@ function Game() {
   );
 }
 
+function AppShell() {
+  const [view, setView] = useState<"city" | "battle">("city");
+  return view === "battle"
+    ? <BattleView onExit={() => setView("city")} />
+    : <Game onEnterBattle={() => setView("battle")} />;
+}
+
 export default function App() {
-  return <Boundary><PasswordGate><PlayerAuthGate><Game /></PlayerAuthGate></PasswordGate></Boundary>;
+  return <Boundary><PasswordGate><PlayerAuthGate><AppShell /></PlayerAuthGate></PasswordGate></Boundary>;
 }

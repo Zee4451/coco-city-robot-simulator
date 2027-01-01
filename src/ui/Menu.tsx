@@ -14,7 +14,7 @@ const MODES: [GameMode, string, string][] = [
   ["observe", "Autonomous Observation", "Watch the robot navigate; intervene any time"],
 ];
 
-export function Menu({ engine }: { engine: Engine }) {
+export function Menu({ engine, onEnterBattle }: { engine: Engine; onEnterBattle?: () => void }) {
   const save = useUI((s) => s.save), quality = useUI((s) => s.settings.quality), livery = useUI((s) => s.settings.livery);
   const [tab, setTab] = useState<"none" | "challenges" | "toppers" | "settings" | "controls">("none");
   const toggle = (t: typeof tab) => setTab(tab === t ? "none" : t);
@@ -33,6 +33,23 @@ export function Menu({ engine }: { engine: Engine }) {
             ))}
           </div>
           <Btn tone="primary" className="mt-3 w-full py-3.5 text-lg" onClick={() => engine.start("shift")}>▶ Play</Btn>
+          {onEnterBattle && (
+            <button
+              onClick={onEnterBattle}
+              className="group mt-2.5 flex w-full items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-pink-600 via-rose-500 to-orange-500 px-4 py-3 text-left text-white shadow-lg shadow-pink-600/25 ring-1 ring-white/25 transition hover:brightness-110 active:scale-[0.99]"
+            >
+              <div>
+                <div className="flex items-center gap-2 font-black tracking-tight">
+                  <span>⚔ Smash Kart Battle</span>
+                  <span className="rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200 ring-1 ring-white/20">
+                    Multiplayer · Arena
+                  </span>
+                </div>
+                <div className="text-[11px] text-white/85">Fast 60 FPS kart combat · rockets, mines, shields &amp; bots</div>
+              </div>
+              <span className="text-lg font-black opacity-85 transition group-hover:translate-x-0.5">→</span>
+            </button>
+          )}
           <div className="mt-3 space-y-2">
             {MODES.map(([id, name, desc]) => (
               <button key={id} onClick={() => engine.start(id)} className="group block w-full rounded-xl bg-white/6 px-4 py-2.5 text-left ring-1 ring-white/10 transition hover:bg-white/14 hover:ring-pink-400/60">

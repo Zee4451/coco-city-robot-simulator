@@ -34,6 +34,7 @@ To upgrade an existing v1 D1 database without dropping tables (preserving archiv
 
 ```bash
 npx wrangler d1 execute coco-city-leaderboard --remote --file=./migrations/001_accounts_cloud_save.sql
+npx wrangler d1 execute coco-city-leaderboard --remote --file=./migrations/002_battle_stats.sql
 ```
 
 ## Endpoints
@@ -46,5 +47,7 @@ npx wrangler d1 execute coco-city-leaderboard --remote --file=./migrations/001_a
 - `PATCH /api/profile` — `Bearer <token>`, `{ livery }` (username is locked)
 - `POST /api/score` — `Bearer <token>`, `{ mode, challengeId?, restaurant, customer, distance, elapsed, limit, condition, collisions }`
 - `GET /api/leaderboard?limit=50&playerId=...` — `{ rows, me, totalPlayers, updatedAt }` (verified password accounts only)
+- `GET /api/battle/ws?room=<code>&quick=<0|1>&bots=<0|1>` — WebSocket upgrade to SQLite Durable Object `BattleRoom` (first message `{ type: "auth", token }`)
+- `GET /api/battle/leaderboard?limit=50` — `{ rows, totalPlayers, updatedAt }` (Battle Arena standings sorted by `wins DESC, kills DESC, kdDiff DESC`)
 - `POST /api/register` — `410 Gone` (retired)
 - `GET /api/health` — `{ ok, time }`

@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS player_challenges (
   PRIMARY KEY (player_id, challenge_id)
 );
 
+CREATE TABLE IF NOT EXISTS battle_stats (
+  player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  wins INTEGER NOT NULL DEFAULT 0,
+  kills INTEGER NOT NULL DEFAULT 0,
+  deaths INTEGER NOT NULL DEFAULT 0,
+  matches INTEGER NOT NULL DEFAULT 0,
+  damage_dealt INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_players_username_norm
   ON players(username_norm)
   WHERE username_norm IS NOT NULL;
@@ -69,3 +79,4 @@ CREATE INDEX IF NOT EXISTS idx_players_deliveries ON players(deliveries);
 CREATE INDEX IF NOT EXISTS idx_sessions_player ON sessions(player_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_runs_player_created ON runs(player_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_battle_stats_rank ON battle_stats(wins DESC, kills DESC);

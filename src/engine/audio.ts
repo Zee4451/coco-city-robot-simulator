@@ -67,7 +67,11 @@ export class AudioSystem {
     o.start(t); o.stop(t + dur + 0.02);
   }
 
-  sfx(name: "beep" | "alert" | "success" | "lid" | "lock" | "bump" | "order" | "swap" | "step" | "horn" | "power") {
+  sfx(
+    name:
+      | "beep" | "alert" | "success" | "lid" | "lock" | "bump" | "order" | "swap" | "step" | "horn" | "power"
+      | "fire" | "boom" | "pickup" | "shield" | "emp" | "ko" | "boost",
+  ) {
     if (name === "beep") this.tone(880, 0.12);
     if (name === "alert") { this.tone(720, 0.14, 0.14, "square"); this.tone(540, 0.18, 0.14, "square", 0.16); }
     if (name === "success") [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.3, 0.14, "triangle", i * 0.11));
@@ -77,6 +81,26 @@ export class AudioSystem {
     if (name === "bump") this.tone(75, 0.22, 0.4, "triangle", 0, -35);
     if (name === "swap") { this.tone(140, 0.9, 0.12, "sawtooth", 0, -60); this.tone(100, 0.1, 0.3, "square", 1.0); }
     if (name === "step") this.tone(1200, 0.05, 0.08);
+    if (name === "fire") { this.tone(680, 0.11, 0.16, "sawtooth", 0, -460); this.tone(240, 0.08, 0.12, "square", 0, -120); }
+    if (name === "boom") {
+      const c = this.ctx;
+      if (c) {
+        const t = c.currentTime;
+        const s = c.createBufferSource(); s.buffer = this.noise;
+        const f = c.createBiquadFilter(); f.type = "lowpass";
+        f.frequency.setValueAtTime(520, t); f.frequency.exponentialRampToValueAtTime(75, t + 0.38);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.32, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+        s.connect(f); f.connect(g); g.connect(this.master);
+        s.start(t); s.stop(t + 0.45);
+      }
+      this.tone(110, 0.32, 0.3, "triangle", 0, -75);
+    }
+    if (name === "pickup") { this.tone(660, 0.09, 0.13, "triangle", 0, 180); this.tone(990, 0.12, 0.14, "sine", 0.06, 260); }
+    if (name === "shield") { this.tone(440, 0.22, 0.13, "sine", 0, 320); this.tone(880, 0.25, 0.09, "triangle", 0.04, 180); }
+    if (name === "emp") { this.tone(920, 0.34, 0.18, "sawtooth", 0, -790); this.tone(220, 0.3, 0.18, "square", 0.02, -160); }
+    if (name === "ko") { [587, 880, 1175].forEach((f, i) => this.tone(f, 0.22, 0.16, "triangle", i * 0.07)); }
+    if (name === "boost") { this.tone(190, 0.26, 0.16, "sawtooth", 0, 520); this.tone(380, 0.22, 0.09, "sine", 0.03, 380); }
     if (name === "horn") {
       const c = this.ctx;
       if (c) {
