@@ -5,18 +5,30 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ArenaEngine, type BattleUIState } from "../arena/arenaEngine";
-import type { BattleStanding, ItemKind, KartState } from "../arena/shared";
+import {
+  MAP_LIST,
+  getMap,
+  type BattleStanding,
+  type ItemKind,
+  type KartState,
+  type MapId,
+} from "../arena/shared";
 import { useUI } from "../engine/store";
 import { cn } from "../utils/cn";
 import { Btn, Label, Panel, fmtTime } from "./common";
 
 const ITEM_META: Record<ItemKind, { icon: string; name: string; tone: string }> = {
-  rocket: { icon: "🚀", name: "Rocket", tone: "text-orange-300 ring-orange-400/50 bg-orange-500/20" },
-  blaster: { icon: "⚡", name: "Blaster", tone: "text-cyan-200 ring-cyan-400/50 bg-cyan-500/20" },
-  mine: { icon: "💣", name: "Mine", tone: "text-rose-200 ring-rose-400/50 bg-rose-500/20" },
-  turbo: { icon: "🔥", name: "Turbo", tone: "text-amber-200 ring-amber-400/50 bg-amber-500/20" },
-  shield: { icon: "🛡️", name: "Shield", tone: "text-sky-200 ring-sky-400/50 bg-sky-500/20" },
-  emp: { icon: "💥", name: "EMP", tone: "text-fuchsia-200 ring-fuchsia-400/50 bg-fuchsia-500/20" },
+  machinegun: { icon: "🔫", name: "Machine Gun", tone: "text-yellow-200 ring-yellow-400/55 bg-yellow-500/20" },
+  bullets: { icon: "⚡", name: "Bullets", tone: "text-cyan-200 ring-cyan-400/55 bg-cyan-500/20" },
+  rockets: { icon: "🚀", name: "Rockets", tone: "text-orange-200 ring-orange-400/55 bg-orange-500/20" },
+  cannonballs: { icon: "⚫", name: "Cannonballs", tone: "text-indigo-200 ring-indigo-300/50 bg-indigo-500/25" },
+  nuke: { icon: "☢️", name: "Nuke", tone: "text-lime-200 ring-lime-400/70 bg-lime-500/25" },
+  grenuke: { icon: "💣", name: "Grenuke", tone: "text-emerald-200 ring-orange-400/60 bg-emerald-500/20" },
+  snowball: { icon: "❄️", name: "Snowball", tone: "text-sky-100 ring-sky-300/60 bg-sky-400/25" },
+  mines: { icon: "💥", name: "Mines", tone: "text-rose-200 ring-rose-400/55 bg-rose-500/20" },
+  spikes: { icon: "⚔️", name: "Spikes", tone: "text-slate-100 ring-rose-300/60 bg-rose-500/25" },
+  invincible: { icon: "👑", name: "Invincible", tone: "text-amber-100 ring-amber-300/80 bg-amber-400/30" },
+  fakeloot: { icon: "🎁", name: "Fake Loot", tone: "text-pink-200 ring-pink-400/60 bg-pink-600/25" },
 };
 
 interface BattleTopRow {
@@ -29,7 +41,7 @@ interface BattleTopRow {
   matches: number;
 }
 
-const swatchHex = (livery: number) => `#${(livery & 0xffffff).toString(16).padStart(6, "0")}`;
+const swatchHex = (hex: number) => `#${(hex & 0xffffff).toString(16).padStart(6, "0")}`;
 
 function apiBase(): string {
   const raw = (import.meta.env as Record<string, string | undefined>).VITE_LEADERBOARD_API;
@@ -42,6 +54,52 @@ function makeRoomCode(): string {
   let out = "";
   for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
   return out;
+}
+
+function MapPickerGrid({
+  selected,
+  disabled = false,
+  onSelect,
+}: {
+  selected: MapId;
+  disabled?: boolean;
+  onSelect: (id: MapId) => void;
+}) {
+  return (
+    <div className="grid max-h-[34vh] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-4">
+      {MAP_LIST.map((m) => {
+        const active = m.id === selected;
+        const accent = swatchHex(m.accent);
+        return (
+          <button
+            key={m.id}
+            type="button"
+            disabled={disabled}
+            onClick={() => onSelect(m.id)}
+            className={cn(
+              "flex flex-col rounded-xl border p-2 text-left transition",
+              active
+                ? "border-white/60 bg-white/14 shadow-md"
+                : "border-white/10 bg-slate-950/75 hover:border-white/30 hover:bg-white/8",
+              disabled && !active && "opacity-55",
+              disabled && "cursor-default",
+            )}
+          >
+            <div className="mb-1 h-1 w-full rounded-full" style={{ backgroundColor: accent }} />
+            <div className="flex items-center gap-1.5">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: accent }} />
+              <span className="truncate text-[11px] font-black leading-tight text-white">
+                {m.name}
+              </span>
+            </div>
+            <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-slate-400">
+              {m.tip}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function BattleJoystick({
@@ -107,7 +165,7 @@ function BattleJoystick({
         e.stopPropagation();
         reset();
       }}
-      className="pointer-events-auto relative flex h-[112px] w-[112px] touch-none select-none items-center justify-center rounded-full bg-slate-950/60 ring-2 ring-white/20 backdrop-blur-md"
+      className="pointer-events-auto relative flex h-[108px] w-[108px] touch-none select-none items-center justify-center rounded-full bg-slate-950/65 ring-2 ring-white/20"
     >
       <div
         className={cn(
@@ -138,7 +196,7 @@ function BattleJoystick({
           accentClass,
         )}
         style={{
-          transform: axis === "y" ? `translateY(${knob * 32}px)` : `translateX(${knob * 32}px)`,
+          transform: axis === "y" ? `translateY(${knob * 30}px)` : `translateX(${knob * 30}px)`,
         }}
       >
         <span className="h-2.5 w-2.5 rounded-full bg-white/80" />
@@ -149,7 +207,7 @@ function BattleJoystick({
 
 function StandingsTable({ rows, myId }: { rows: BattleStanding[]; myId: string }) {
   return (
-    <div className="overflow-x-auto rounded-xl bg-slate-900/70 ring-1 ring-white/10">
+    <div className="overflow-x-auto rounded-xl bg-slate-950/80 ring-1 ring-white/10">
       <table className="w-full min-w-[300px] border-collapse text-xs">
         <thead>
           <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -236,7 +294,7 @@ function BattleToppersTab() {
   if (!rows.length) return <div className="py-6 text-center text-xs text-slate-400">No online arena matches yet.</div>;
 
   return (
-    <div className="max-h-72 overflow-auto rounded-xl bg-slate-900/70 ring-1 ring-white/10">
+    <div className="max-h-72 overflow-auto rounded-xl bg-slate-950/80 ring-1 ring-white/10">
       <table className="w-full min-w-[300px] border-collapse text-xs">
         <thead>
           <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -275,11 +333,23 @@ function BattleToppersTab() {
   );
 }
 
+type ExtendedUIState = BattleUIState & {
+  mapId?: MapId;
+  rttMs?: number;
+};
+
+type ExtendedEngine = ArenaEngine & {
+  setMap?: (id: MapId) => void;
+  startOffline: (botsCount?: number, mapId?: MapId) => void;
+  startOnline: (opts: { room: string; quick?: boolean; botsEnabled?: boolean; mapId?: MapId }) => boolean;
+};
+
 export function BattleView({ onExit }: { onExit: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const engineRef = useRef<ArenaEngine | null>(null);
-  const [st, setSt] = useState<BattleUIState | null>(null);
+  const engineRef = useRef<ExtendedEngine | null>(null);
+  const [st, setSt] = useState<ExtendedUIState | null>(null);
   const [lobbyTab, setLobbyTab] = useState<"play" | "toppers">("play");
+  const [selectedMap, setSelectedMap] = useState<MapId>("standard");
   const [joinCode, setJoinCode] = useState("");
   const [privateBots, setPrivateBots] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -296,15 +366,15 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
   useEffect(() => {
     let cancelled = false;
-    let engine: ArenaEngine | null = null;
+    let engine: ExtendedEngine | null = null;
     let unsub: (() => void) | null = null;
     const id = setTimeout(() => {
       if (!hostRef.current || cancelled) return;
-      engine = new ArenaEngine(hostRef.current);
+      engine = new ArenaEngine(hostRef.current) as ExtendedEngine;
       engineRef.current = engine;
-      setSt(engine.getState());
+      setSt(engine.getState() as ExtendedUIState);
       unsub = engine.onState((next) => {
-        if (!cancelled) setSt(next);
+        if (!cancelled) setSt(next as ExtendedUIState);
       });
     }, 0);
     return () => {
@@ -324,6 +394,10 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   const players = snap?.players ?? [];
   const me: KartState | undefined = players.find((p) => p.id === st?.myId);
   const isHost = !!snap && snap.hostId === st?.myId;
+  const activeMapId: MapId = st?.mapId ?? snap?.mapId ?? selectedMap;
+  const activeMap = getMap(activeMapId);
+  const rttMs = Math.round(st?.rttMs ?? 0);
+
   const standings: BattleStanding[] = snap?.standings ??
     [...players]
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.damageDealt - a.damageDealt)
@@ -342,15 +416,15 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     const e = engineRef.current;
     if (!e) return;
     if (onlineReady) e.startOnline({ room: "QUICK1", quick: true, botsEnabled: true });
-    else e.startOffline(5);
+    else e.startOffline(5, selectedMap);
   };
 
   const createPrivate = () => {
     const e = engineRef.current;
     if (!e) return;
     const code = makeRoomCode();
-    if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots });
-    else e.startOffline(privateBots ? 5 : 1);
+    if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots, mapId: selectedMap });
+    else e.startOffline(privateBots ? 5 : 1, selectedMap);
   };
 
   const joinPrivate = () => {
@@ -358,6 +432,13 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     const code = joinCode.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
     if (!e || code.length < 4) return;
     if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots });
+  };
+
+  const handleLobbyMapPick = (id: MapId) => {
+    setSelectedMap(id);
+    if (st && st.mode !== "idle" && isHost) {
+      engineRef.current?.setMap?.(id);
+    }
   };
 
   const copyCode = () => {
@@ -371,6 +452,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   const itemMeta = me?.item ? ITEM_META[me.item] : null;
   const scale = Math.max(0.8, Math.min(1.3, settings.touchScale ?? 1));
   const opacity = Math.max(0.3, Math.min(1, settings.touchOpacity ?? 0.85));
+  const rttTone = rttMs <= 75 ? "text-emerald-300" : rttMs <= 140 ? "text-amber-300" : "text-rose-300";
 
   const setBtnSteer = (dir: -1 | 0 | 1) => {
     setSteerBtn(dir);
@@ -384,12 +466,12 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
       {/* Pre-match Lobby / Mode Chooser */}
       {inLobby && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/75 p-4 backdrop-blur-sm safe-top safe-bottom safe-x">
-          <Panel className="my-auto w-full max-w-md space-y-3 p-5 shadow-2xl">
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 safe-top safe-bottom safe-x sm:p-4">
+          <Panel noBlur className="my-auto max-h-[94dvh] w-full max-w-xl space-y-2.5 overflow-y-auto p-4 shadow-2xl sm:space-y-3 sm:p-5">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <Label>Multiplayer · Arena</Label>
-                <h1 className="text-2xl font-black leading-tight tracking-tight">
+                <h1 className="text-xl font-black leading-tight tracking-tight sm:text-2xl">
                   Coco <span className="bg-gradient-to-r from-pink-400 to-orange-400 bg-clip-text text-transparent">Smash Kart</span>
                 </h1>
               </div>
@@ -398,7 +480,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
             {st?.mode === "idle" ? (
               <>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-900/90 p-1 ring-1 ring-white/10">
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-950/90 p-1 ring-1 ring-white/10">
                   <button
                     onClick={() => setLobbyTab("play")}
                     className={cn(
@@ -425,17 +507,33 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                   <div className="space-y-2.5">
                     <button
                       onClick={startQuick}
-                      className="w-full rounded-xl bg-gradient-to-r from-pink-600 via-rose-500 to-orange-500 px-4 py-3 text-left text-white shadow-lg shadow-pink-600/25 ring-1 ring-white/25 transition hover:brightness-110 active:scale-[0.99]"
+                      className="w-full rounded-xl bg-gradient-to-r from-pink-600 via-rose-500 to-orange-500 px-4 py-2.5 text-left text-white shadow-lg shadow-pink-600/25 ring-1 ring-white/25 transition hover:brightness-110 active:scale-[0.99]"
                     >
-                      <div className="font-black">
-                        ⚡ Quick Match {onlineReady ? "(Online)" : "(Local Practice)"}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-black">
+                          ⚡ Quick Match {onlineReady ? "(Online)" : "(Local Practice)"}
+                        </span>
+                        <span className="rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200 ring-1 ring-white/20">
+                          Auto-Rotating 8 Maps
+                        </span>
                       </div>
                       <div className="text-[11px] text-white/85">
-                        {onlineReady ? "Jump into QUICK1 with live players & AI bots" : "Instant 6-kart battle against AI bots"}
+                        {onlineReady ? "Live multiplayer rooms with AI fill & 11 weapons" : "Instant 6-kart battle against AI bots"}
                       </div>
                     </button>
 
-                    <div className="rounded-xl bg-white/6 p-3 ring-1 ring-white/10 space-y-2">
+                    {/* 8-Map Picker Grid */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label>Select Arena Map (8 Maps)</Label>
+                        <span className="text-[10px] font-semibold text-slate-300">
+                          {getMap(selectedMap).name}
+                        </span>
+                      </div>
+                      <MapPickerGrid selected={selectedMap} onSelect={setSelectedMap} />
+                    </div>
+
+                    <div className="space-y-2 rounded-xl bg-white/6 p-2.5 ring-1 ring-white/10">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-slate-200">Private Room</span>
                         <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
@@ -448,9 +546,14 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                           Bots {privateBots ? "ON" : "OFF"}
                         </label>
                       </div>
-                      <Btn className="w-full text-xs" onClick={createPrivate}>
-                        ＋ Create Private Room
-                      </Btn>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        <Btn className="w-full text-xs" onClick={createPrivate}>
+                          ＋ Create Private Room
+                        </Btn>
+                        <Btn className="w-full text-xs" onClick={() => engineRef.current?.startOffline(5, selectedMap)}>
+                          🤖 Practice vs Bots (Offline)
+                        </Btn>
+                      </div>
                       {onlineReady && (
                         <div className="flex gap-1.5">
                           <input
@@ -461,18 +564,16 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                             onKeyDown={(e) => e.stopPropagation()}
                             placeholder="Room code (e.g. K7M2)"
                             autoComplete="off"
-                            className="min-w-0 flex-1 rounded-lg bg-slate-900 px-2.5 py-2 font-mono text-xs uppercase text-white placeholder-slate-500 ring-1 ring-white/15 focus:outline-none focus:ring-pink-400"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
+                            className="min-w-0 flex-1 rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs uppercase text-white placeholder-slate-500 ring-1 ring-white/15 focus:outline-none focus:ring-pink-400"
                           />
-                          <Btn tone="active" className="px-3 py-2 text-xs" disabled={joinCode.trim().length < 4} onClick={joinPrivate}>
+                          <Btn tone="active" className="px-3 py-1.5 text-xs" disabled={joinCode.trim().length < 4} onClick={joinPrivate}>
                             Join
                           </Btn>
                         </div>
                       )}
                     </div>
-
-                    <Btn className="w-full text-xs" onClick={() => engineRef.current?.startOffline(5)}>
-                      🤖 Practice vs Bots (Offline)
-                    </Btn>
 
                     {!onlineReady && (
                       <div className="text-center text-[10px] text-slate-400">
@@ -484,7 +585,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
               </>
             ) : (
               /* Active Room Lobby Roster */
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-white/6 px-3 py-2 ring-1 ring-white/10">
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Room Code</div>
@@ -517,31 +618,49 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                   </div>
                 )}
 
+                {/* Map Picker inside Private/Offline Lobby (host controls, non-host locked) */}
                 <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label>{isHost ? "Arena Map (Host Select)" : "Arena Map"}</Label>
+                    <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-200">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                      {activeMap.name}
+                    </span>
+                  </div>
+                  <MapPickerGrid
+                    selected={activeMapId}
+                    disabled={!isHost}
+                    onSelect={handleLobbyMapPick}
+                  />
+                </div>
+
+                <div className="space-y-1">
                   <Label>Players ({players.length}/6)</Label>
-                  {players.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between rounded-lg bg-slate-900/80 px-3 py-2 text-xs ring-1 ring-white/8"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/30"
-                          style={{ backgroundColor: swatchHex(p.livery) }}
-                        />
-                        <span className="truncate font-semibold">{p.bot ? p.name : `@${p.name}`}</span>
-                        {p.bot && <span className="rounded bg-white/10 px-1 text-[9px] font-bold text-slate-300">BOT</span>}
-                        {snap?.hostId === p.id && <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-200">HOST</span>}
+                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    {players.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between rounded-lg bg-slate-950/80 px-2.5 py-1.5 text-xs ring-1 ring-white/8"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/30"
+                            style={{ backgroundColor: swatchHex(p.livery) }}
+                          />
+                          <span className="truncate font-semibold">{p.bot ? p.name : `@${p.name}`}</span>
+                          {p.bot && <span className="rounded bg-white/10 px-1 text-[9px] font-bold text-slate-300">BOT</span>}
+                          {snap?.hostId === p.id && <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-200">HOST</span>}
+                        </div>
+                        <span className={cn("font-bold", p.ready || p.bot ? "text-emerald-300" : "text-slate-400")}>
+                          {p.ready || p.bot ? "Ready" : "Wait"}
+                        </span>
                       </div>
-                      <span className={cn("font-bold", p.ready || p.bot ? "text-emerald-300" : "text-slate-400")}>
-                        {p.ready || p.bot ? "Ready" : "Waiting"}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
 
                 {isHost && (
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg bg-white/6 px-3 py-2 text-xs ring-1 ring-white/10">
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg bg-white/6 px-3 py-1.5 text-xs ring-1 ring-white/10">
                     <span>Fill empty slots with AI bots</span>
                     <input
                       type="checkbox"
@@ -577,9 +696,9 @@ export function BattleView({ onExit }: { onExit: () => void }) {
       {/* In-Match HUD */}
       {inMatch && snap && (
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden safe-top safe-bottom safe-x">
-          {/* Top-left: HP + Status badges */}
-          <div className="absolute left-2.5 top-2 flex flex-col items-start gap-1 sm:left-4 sm:top-3">
-            <div className="w-36 rounded-xl bg-slate-950/78 px-2.5 py-2 ring-1 ring-white/15 backdrop-blur-md sm:w-44">
+          {/* Top-left: HP + Status Timers */}
+          <div className="absolute left-2 top-2 flex flex-col items-start gap-1 sm:left-4 sm:top-3">
+            <div className="w-32 rounded-xl bg-slate-950/82 px-2.5 py-1.5 ring-1 ring-white/15 sm:w-44 sm:py-2">
               <div className="flex justify-between font-mono text-[11px] font-bold">
                 <span>HP</span>
                 <span className={hpPct <= 25 ? "text-red-300" : hpPct <= 55 ? "text-amber-300" : "text-emerald-300"}>
@@ -596,47 +715,81 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                 />
               </div>
             </div>
-            <div className="flex flex-wrap gap-1">
-              {me && (me.shieldTimer > 0 || me.shieldHits > 0) && (
-                <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
-                  🛡️ Shield
+
+            <div className="flex max-w-[160px] flex-wrap gap-1 sm:max-w-[220px]">
+              {me && me.invincibleTimer > 0 && (
+                <span className="animate-pulse rounded-full bg-amber-300 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950 shadow-md shadow-amber-400/50 ring-1 ring-white/60">
+                  👑 INVINCIBLE {me.invincibleTimer.toFixed(1)}s
+                </span>
+              )}
+              {me && me.spikesTimer > 0 && (
+                <span className="rounded-full bg-rose-500/95 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow-md shadow-rose-500/40 ring-1 ring-rose-200/50">
+                  ⚔️ SPIKY {me.spikesTimer.toFixed(1)}s
+                </span>
+              )}
+              {me && me.freezeTimer > 0 && (
+                <span className="animate-pulse rounded-full bg-sky-300 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950 shadow-md shadow-sky-400/40 ring-1 ring-white/60">
+                  ❄️ FROZEN {me.freezeTimer.toFixed(1)}s
+                </span>
+              )}
+              {me && me.oilTimer > 0 && (
+                <span className="rounded-full bg-amber-700/95 px-2 py-0.5 text-[10px] font-black uppercase text-amber-100 ring-1 ring-amber-300/50">
+                  🛢️ OIL SLIP!
                 </span>
               )}
               {me && me.turboTimer > 0 && (
-                <span className="rounded-full bg-amber-400/95 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
-                  🔥 Turbo
+                <span className="rounded-full bg-amber-400/95 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950">
+                  🔥 TURBO
+                </span>
+              )}
+              {me && (me.shieldTimer > 0 || me.shieldHits > 0) && (
+                <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
+                  🛡️ SHIELD
                 </span>
               )}
               {me && me.stunTimer > 0 && (
                 <span className="rounded-full bg-fuchsia-500 px-2 py-0.5 text-[10px] font-black uppercase text-white">
-                  ⚡ Stunned
+                  ⚡ STUNNED
                 </span>
               )}
             </div>
           </div>
 
-          {/* Top-center: Timer + KOs/Deaths */}
-          <div className="absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-2.5 rounded-full bg-slate-950/80 px-3.5 py-1.5 font-mono text-xs font-bold ring-1 ring-white/15 backdrop-blur-md sm:top-3 sm:px-4 sm:text-sm">
-            <span className={snap.timeLeft <= 20 ? "text-rose-300" : "text-white"}>
-              {fmtTime(Math.max(0, snap.timeLeft))}
-            </span>
-            <span className="text-white/20">|</span>
-            <span className="text-emerald-300">{me?.kills ?? 0} KO</span>
-            <span className="text-rose-300">{me?.deaths ?? 0} D</span>
+          {/* Top-center: Timer + KOs/Deaths + Map badge + RTT */}
+          <div className="absolute left-1/2 top-2 flex -translate-x-1/2 flex-col items-center gap-1 sm:top-3">
+            <div className="flex items-center gap-2 rounded-full bg-slate-950/84 px-3 py-1 font-mono text-xs font-bold ring-1 ring-white/15 sm:gap-2.5 sm:px-4 sm:py-1.5 sm:text-sm">
+              <span className={snap.timeLeft <= 20 ? "text-rose-300" : "text-white"}>
+                {fmtTime(Math.max(0, snap.timeLeft))}
+              </span>
+              <span className="text-white/20">|</span>
+              <span className="text-emerald-300">{me?.kills ?? 0} KO</span>
+              <span className="text-rose-300">{me?.deaths ?? 0} D</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-200 ring-1 ring-white/12 sm:text-[10px]">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                {activeMap.name}
+              </span>
+              {st?.mode === "online" && (
+                <span className={cn("rounded-full bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] font-bold ring-1 ring-white/12 sm:text-[10px]", rttTone)}>
+                  {rttMs > 0 ? `${rttMs} ms` : "… ms"}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Top-right: Controls + Kill Feed */}
-          <div className="absolute right-2.5 top-2 flex flex-col items-end gap-1.5 sm:right-4 sm:top-3">
+          <div className="absolute right-2 top-2 flex flex-col items-end gap-1.5 sm:right-4 sm:top-3">
             <div className="pointer-events-auto flex gap-1">
               <Btn
-                className="bg-slate-950/80 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
+                className="bg-slate-950/82 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
                 onClick={() => engineRef.current?.toggleCam()}
               >
                 Cam
               </Btn>
               <Btn
                 className={cn(
-                  "bg-slate-950/80 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs",
+                  "bg-slate-950/82 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs",
                   st?.scoreboardOpen && "bg-cyan-400 text-slate-950",
                 )}
                 onClick={() => engineRef.current?.setScoreboard(!st?.scoreboardOpen)}
@@ -655,7 +808,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
               {(st?.killFeed ?? []).slice(-3).map((kf) => (
                 <div
                   key={kf.id}
-                  className="max-w-[200px] truncate rounded-full bg-slate-950/75 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 ring-1 ring-white/10"
+                  className="max-w-[180px] truncate rounded-full bg-slate-950/78 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 ring-1 ring-white/10 sm:max-w-[230px]"
                 >
                   {kf.text}
                 </div>
@@ -674,7 +827,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
           {/* Respawn banner */}
           {phase === "playing" && me && !me.alive && (
-            <div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-2xl bg-slate-950/85 px-5 py-3 text-center ring-1 ring-rose-400/50 backdrop-blur-md">
+            <div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-2xl bg-slate-950/88 px-5 py-3 text-center ring-1 ring-rose-400/50">
               <div className="text-sm font-black uppercase tracking-wider text-rose-300">Knocked Out!</div>
               <div className="mt-0.5 font-mono text-xs text-slate-300">
                 Respawning in {Math.max(0, me.respawnIn).toFixed(1)}s…
@@ -687,21 +840,26 @@ export function BattleView({ onExit }: { onExit: () => void }) {
             <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5">
               <div
                 className={cn(
-                  "flex items-center gap-2.5 rounded-2xl px-4 py-2 ring-1 backdrop-blur-md",
-                  itemMeta ? itemMeta.tone : "bg-slate-950/75 text-slate-300 ring-white/15",
+                  "flex items-center gap-2.5 rounded-2xl px-4 py-2 ring-1",
+                  itemMeta ? itemMeta.tone : "bg-slate-950/82 text-slate-300 ring-white/15",
                 )}
               >
                 <span className="text-2xl leading-none">{itemMeta ? itemMeta.icon : "❓"}</span>
                 <div className="leading-tight">
-                  <div className="text-xs font-black uppercase tracking-wider">
-                    {itemMeta ? `${itemMeta.name}${me && me.ammo > 1 ? ` ×${me.ammo}` : ""}` : "No Weapon"}
+                  <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider">
+                    <span>{itemMeta ? itemMeta.name : "No Weapon"}</span>
+                    {itemMeta && me && me.ammo >= 1 && (
+                      <span className="rounded bg-black/35 px-1.5 py-px font-mono text-[11px]">
+                        ×{me.ammo}
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] opacity-80">
                     {itemMeta ? "Space / RT to fire" : "Hit a ? crate"}
                   </div>
                 </div>
               </div>
-              <div className="rounded-full bg-slate-950/65 px-3 py-0.5 text-[10px] text-slate-400">
+              <div className="rounded-full bg-slate-950/70 px-3 py-0.5 text-[10px] text-slate-400">
                 Space / RT Fire · Shift / LT Boost · C Cam · Tab Scores
               </div>
             </div>
@@ -713,8 +871,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
               <div
                 className="pointer-events-none absolute bottom-0 left-0"
                 style={{
-                  paddingLeft: "max(0.75rem, env(safe-area-inset-left))",
-                  paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+                  paddingLeft: "max(0.625rem, env(safe-area-inset-left))",
+                  paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))",
                   opacity,
                   transform: `scale(${scale})`,
                   transformOrigin: "bottom left",
@@ -730,10 +888,10 @@ export function BattleView({ onExit }: { onExit: () => void }) {
               </div>
 
               <div
-                className="pointer-events-none absolute bottom-0 right-0 flex flex-col items-end gap-2"
+                className="pointer-events-none absolute bottom-0 right-0 flex flex-col items-end gap-1.5"
                 style={{
-                  paddingRight: "max(0.75rem, env(safe-area-inset-right))",
-                  paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+                  paddingRight: "max(0.625rem, env(safe-area-inset-right))",
+                  paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))",
                   opacity,
                   transform: `scale(${scale})`,
                   transformOrigin: "bottom right",
@@ -755,7 +913,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       e.stopPropagation();
                       engineRef.current?.setTouchBoost(false);
                     }}
-                    className="pointer-events-auto flex h-11 min-w-[68px] touch-none items-center justify-center rounded-full bg-amber-500/30 px-3 text-[11px] font-black uppercase tracking-wider text-amber-200 ring-2 ring-amber-300/60 backdrop-blur-md active:scale-95 active:bg-amber-400 active:text-slate-950"
+                    className="pointer-events-auto flex h-11 min-w-[66px] touch-none items-center justify-center rounded-full bg-amber-500/30 px-3 text-[11px] font-black uppercase tracking-wider text-amber-200 ring-2 ring-amber-300/60 active:scale-95 active:bg-amber-400 active:text-slate-950"
                   >
                     Boost
                   </button>
@@ -775,10 +933,17 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       e.stopPropagation();
                       engineRef.current?.setTouchFire(false);
                     }}
-                    className="pointer-events-auto flex h-[72px] w-[72px] touch-none flex-col items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-xl shadow-rose-600/45 ring-2 ring-white/40 active:scale-95"
+                    className="pointer-events-auto relative flex h-[70px] w-[70px] touch-none flex-col items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-xl shadow-rose-600/45 ring-2 ring-white/40 active:scale-95"
                   >
                     <span className="text-xl leading-none">{itemMeta ? itemMeta.icon : "🎯"}</span>
-                    <span className="text-[10px] font-black uppercase tracking-wider">Fire</span>
+                    <span className="text-[9px] font-black uppercase tracking-wider">
+                      {itemMeta ? itemMeta.name.split(" ")[0] : "Fire"}
+                    </span>
+                    {itemMeta && me && me.ammo >= 1 && (
+                      <span className="absolute -right-1 -top-1 rounded-full bg-slate-950 px-1.5 py-px font-mono text-[10px] font-black text-amber-200 ring-1 ring-white/30">
+                        ×{me.ammo}
+                      </span>
+                    )}
                   </button>
                 </div>
 
@@ -794,8 +959,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       onPointerUp={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       onPointerCancel={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       className={cn(
-                        "pointer-events-auto flex h-[72px] w-[62px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2 backdrop-blur-md",
-                        steerBtn === -1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/65 text-white ring-white/20",
+                        "pointer-events-auto flex h-[68px] w-[58px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2",
+                        steerBtn === -1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/70 text-white ring-white/20",
                       )}
                     >
                       ◀
@@ -810,8 +975,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       onPointerUp={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       onPointerCancel={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       className={cn(
-                        "pointer-events-auto flex h-[72px] w-[62px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2 backdrop-blur-md",
-                        steerBtn === 1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/65 text-white ring-white/20",
+                        "pointer-events-auto flex h-[68px] w-[58px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2",
+                        steerBtn === 1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/70 text-white ring-white/20",
                       )}
                     >
                       ▶
@@ -832,10 +997,16 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
           {/* Scoreboard Overlay */}
           {st?.scoreboardOpen && (
-            <div className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
-              <Panel className="w-full max-w-md space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label>Live Scoreboard</Label>
+            <div className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-slate-950/65 p-3">
+              <Panel noBlur className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <Label>Live Scoreboard</Label>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                      {activeMap.name}
+                    </div>
+                  </div>
                   <Btn className="px-2 py-1 text-xs" onClick={() => engineRef.current?.setScoreboard(false)}>
                     Close
                   </Btn>
@@ -849,12 +1020,14 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
       {/* End-of-Match Podium */}
       {ended && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-sm">
-          <Panel className="my-auto w-full max-w-md space-y-3 text-center shadow-2xl">
-            <Label>Match Finished</Label>
-            <h2 className="text-3xl font-black">
-              {standings[0]?.id === st?.myId ? "🏆 Victory!" : `${standings[0]?.bot ? standings[0]?.name : `@${standings[0]?.name ?? ""}`} Wins!`}
-            </h2>
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/78 p-3">
+          <Panel noBlur className="my-auto max-h-[92dvh] w-full max-w-md space-y-3 overflow-y-auto text-center shadow-2xl">
+            <div>
+              <Label>Match Finished · {activeMap.name}</Label>
+              <h2 className="mt-0.5 text-2xl font-black sm:text-3xl">
+                {standings[0]?.id === st?.myId ? "🏆 Victory!" : `${standings[0]?.bot ? standings[0]?.name : `@${standings[0]?.name ?? ""}`} Wins!`}
+              </h2>
+            </div>
             <StandingsTable rows={standings} myId={st?.myId ?? ""} />
             <div className="flex flex-wrap gap-2 pt-1">
               <Btn tone="primary" className="flex-1" onClick={() => engineRef.current?.playAgain()}>

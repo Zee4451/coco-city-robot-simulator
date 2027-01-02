@@ -1,8 +1,11 @@
 // Zero-dependency Cloudflare Worker + D1 + SQLite Durable Object backend for Coco City accounts, cloud saves, Top Operators leaderboard, and Smash Kart Battle Arena.
 import {
   ArenaSim,
+  MAP_IDS,
   MAX_ROOM_PLAYERS,
+  getMap,
   type BattleSnapshot,
+  type MapId,
 } from "../../src/arena/shared";
 
 interface D1Result<T = unknown> {
@@ -1252,13 +1255,23 @@ interface WsAttachment {
   authDeadline: number;
   quick: boolean;
   botsEnabled: boolean;
+  mapId?: MapId;
 }
 
 const DEFAULT_BATTLE_ROOM = "QUICK1";
 const BATTLE_ROOM_RE = /^[A-Z0-9]{4,8}$/;
-const BATTLE_TICK_MS = 50; // 20 Hz
+const BATTLE_TICK_MS = 33; // 30 Hz
 const BATTLE_AUTH_TIMEOUT_MS = 3500;
 const QUICK_AUTO_START_MS = 2000;
+
+function nextMapId(current: MapId): MapId {
+  const idx = MAP_IDS.indexOf(current);
+  return MAP_IDS[(idx + 1) % MAP_IDS.length];
+}
+
+function isValidMapId(raw: unknown): raw is MapId {
+  return typeof raw === "string" && (MAP_IDS as readonly string[]).includes(raw);
+}
 
 function sanitizeRoomCode(raw: string | null): string {
   if (!raw) return DEFAULT_BATTLE_ROOM;
@@ -1386,12 +1399,13 @@ export class BattleRoom {
   private statsPersisted = false;
   private quickMode = false;
   private botsEnabled = true;
+  private mapId: MapId = "standard";
   private hostId: string | null = null;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
     this.env = env;
-    this.sim = new ArenaSim({ botsEnabled: true, targetPlayers: MAX_ROOM_PLAYERS });
+    this.sim = new ArenaSim({ botsEnabled: true, mapId: this.mapId });
   }
 
   private getAttachment(ws: HibernatableWebSocket): WsAttachment {
@@ -1407,6 +1421,7 @@ export class BattleRoom {
       authDeadline: 0,
       quick: false,
       botsEnabled: true,
+      mapId: this.mapId,
     };
   }
 
@@ -1442,6 +1457,10 @@ export class BattleRoom {
       if (att.playerId && att.username && !present.has(att.playerId)) {
         this.quickMode = att.quick;
         this.botsEnabled = att.botsEnabled;
+        if (att.mapId && isValidMapId(att.mapId) && this.sim.mapId !== att.mapId) {
+          this.mapId = att.mapId;
+          this.sim.setMap(this.mapId);
+        }
         this.addHumanToSim(att.playerId, att.username, att.livery);
         if (!this.hostId) this.hostId = att.playerId;
       }
@@ -1477,7 +1496,7 @@ export class BattleRoom {
     const snap = this.sim.getSnapshot();
     snap.hostId = this.hostId;
     snap.botsEnabled = this.botsEnabled;
-    this.broadcast({ type: "snapshot", data: snap });
+    this.broadcast({ type: "snapshot", serverTime: Date.now(), data: snap });
     return snap;
   }
 
@@ -1487,6 +1506,9 @@ export class BattleRoom {
       this.autoStartTimer = null;
     }
     this.statsPersisted = false;
+    if (this.sim.mapId !== this.mapId) {
+      this.sim.setMap(this.mapId);
+    }
     this.sim.setBotsEnabled(this.botsEnabled, MAX_ROOM_PLAYERS);
     this.sim.startMatch();
     this.lastTickAt = Date.now();
@@ -1499,7 +1521,7 @@ export class BattleRoom {
     const authed = this.getAuthedSockets();
     if (authed.length === 0) {
       this.stopTimers();
-      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, targetPlayers: MAX_ROOM_PLAYERS });
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
       this.hostId = null;
       return;
     }
@@ -1519,6 +1541,9 @@ export class BattleRoom {
       if (!this.statsPersisted) {
         this.statsPersisted = true;
         void this.persistBattleStats(snap);
+      }
+      if (this.quickMode) {
+        this.mapId = nextMapId(this.mapId);
       }
     }
   }
@@ -1575,11 +1600,17 @@ export class BattleRoom {
     const quick = url.searchParams.get("quick") === "1" || url.searchParams.get("quick") === "true";
     const botsParam = url.searchParams.get("bots");
     const botsEnabled = quick ? true : botsParam !== "0" && botsParam !== "false";
+    const rawMap = url.searchParams.get("map");
 
     if (authedCount === 0) {
       this.quickMode = quick;
       this.botsEnabled = botsEnabled;
-      this.sim.setBotsEnabled(botsEnabled, MAX_ROOM_PLAYERS);
+      this.mapId = rawMap && isValidMapId(rawMap)
+        ? getMap(rawMap).id
+        : quick
+          ? MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)]
+          : "standard";
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
     }
 
     const pair = new WebSocketPair();
@@ -1595,6 +1626,7 @@ export class BattleRoom {
       authDeadline: Date.now() + BATTLE_AUTH_TIMEOUT_MS,
       quick: this.quickMode,
       botsEnabled: this.botsEnabled,
+      mapId: this.mapId,
     };
     server.serializeAttachment(attachment);
 
@@ -1662,6 +1694,7 @@ export class BattleRoom {
         authDeadline: 0,
         quick: this.quickMode,
         botsEnabled: this.botsEnabled,
+        mapId: this.mapId,
       };
       ws.serializeAttachment(nextAtt);
 
@@ -1679,6 +1712,7 @@ export class BattleRoom {
         hostId: this.hostId,
         quick: this.quickMode,
         botsEnabled: this.botsEnabled,
+        mapId: this.mapId,
       });
 
       const snap = this.broadcastSnapshot();
@@ -1699,16 +1733,21 @@ export class BattleRoom {
     this.ensureLobbySynced();
 
     if (type === "ping") {
-      safeSend(ws, { type: "pong", t: Date.now() });
+      safeSend(ws, { type: "pong", clientT: msg.clientT, serverTime: Date.now() });
       return;
     }
 
     if (type === "input") {
-      this.sim.setInput(playerId, {
-        throttle: clampUnit(msg.throttle),
-        steer: clampUnit(msg.steer),
-        boost: Boolean(msg.boost),
-      });
+      const seq = typeof msg.seq === "number" && Number.isFinite(msg.seq) ? Math.floor(msg.seq) : undefined;
+      this.sim.setInput(
+        playerId,
+        {
+          throttle: clampUnit(msg.throttle),
+          steer: clampUnit(msg.steer),
+          boost: Boolean(msg.boost),
+        },
+        seq
+      );
       return;
     }
 
@@ -1744,6 +1783,17 @@ export class BattleRoom {
       return;
     }
 
+    if (type === "setMap") {
+      if (playerId !== this.hostId) return;
+      const snap = this.sim.getSnapshot();
+      if (snap.phase !== "lobby" && snap.phase !== "ended") return;
+      if (!isValidMapId(msg.mapId)) return;
+      this.mapId = getMap(msg.mapId).id;
+      this.sim.setMap(this.mapId);
+      this.broadcastSnapshot();
+      return;
+    }
+
     if (type === "start") {
       const snap = this.sim.getSnapshot();
       if (snap.phase !== "lobby" && snap.phase !== "ended") return;
@@ -1771,7 +1821,7 @@ export class BattleRoom {
       this.stopTimers();
       this.hostId = null;
       this.statsPersisted = false;
-      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, targetPlayers: MAX_ROOM_PLAYERS });
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
       return;
     }
 

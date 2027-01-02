@@ -70,7 +70,8 @@ export class AudioSystem {
   sfx(
     name:
       | "beep" | "alert" | "success" | "lid" | "lock" | "bump" | "order" | "swap" | "step" | "horn" | "power"
-      | "fire" | "boom" | "pickup" | "shield" | "emp" | "ko" | "boost",
+      | "fire" | "boom" | "pickup" | "shield" | "emp" | "ko" | "boost"
+      | "mg" | "cannon" | "nuke" | "freeze" | "spikes" | "invincible" | "fakeloot",
   ) {
     if (name === "beep") this.tone(880, 0.12);
     if (name === "alert") { this.tone(720, 0.14, 0.14, "square"); this.tone(540, 0.18, 0.14, "square", 0.16); }
@@ -82,6 +83,26 @@ export class AudioSystem {
     if (name === "swap") { this.tone(140, 0.9, 0.12, "sawtooth", 0, -60); this.tone(100, 0.1, 0.3, "square", 1.0); }
     if (name === "step") this.tone(1200, 0.05, 0.08);
     if (name === "fire") { this.tone(680, 0.11, 0.16, "sawtooth", 0, -460); this.tone(240, 0.08, 0.12, "square", 0, -120); }
+    if (name === "mg") { this.tone(920, 0.045, 0.11, "square", 0, -420); this.tone(150, 0.04, 0.08, "triangle", 0, -60); }
+    if (name === "cannon") { this.tone(145, 0.22, 0.28, "triangle", 0, -105); this.tone(320, 0.08, 0.14, "sawtooth", 0, -240); }
+    if (name === "nuke") {
+      const c = this.ctx;
+      if (c) {
+        const t = c.currentTime;
+        const s = c.createBufferSource(); s.buffer = this.noise;
+        const f = c.createBiquadFilter(); f.type = "lowpass";
+        f.frequency.setValueAtTime(680, t); f.frequency.exponentialRampToValueAtTime(55, t + 0.9);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.45, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+        s.connect(f); f.connect(g); g.connect(this.master);
+        s.start(t); s.stop(t + 1.0);
+      }
+      this.tone(90, 0.85, 0.42, "sawtooth", 0, -65);
+    }
+    if (name === "freeze") { this.tone(1480, 0.18, 0.14, "sine", 0, 420); this.tone(1980, 0.22, 0.11, "triangle", 0.05, -240); }
+    if (name === "spikes") { this.tone(520, 0.08, 0.14, "square", 0, 340); this.tone(860, 0.12, 0.12, "sawtooth", 0.06, -120); }
+    if (name === "invincible") [523, 659, 784, 1046, 1319].forEach((f, i) => this.tone(f, 0.22, 0.13, "triangle", i * 0.055));
+    if (name === "fakeloot") { this.tone(320, 0.12, 0.16, "square", 0, 180); this.tone(190, 0.2, 0.14, "sawtooth", 0.08, -110); }
     if (name === "boom") {
       const c = this.ctx;
       if (c) {

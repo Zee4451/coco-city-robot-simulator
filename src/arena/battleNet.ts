@@ -1,5 +1,5 @@
 import { authClient } from "../engine/leaderboard";
-import type { BattleEvent, BattleSnapshot, KartInput } from "./shared";
+import type { BattleEvent, BattleSnapshot, KartInput, MapId } from "./shared";
 
 export type BattleNetStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -7,9 +7,11 @@ export interface BattleConnectOpts {
   room: string;
   quick?: boolean;
   bots?: boolean;
+  map?: MapId;
 }
 
-const INPUT_INTERVAL_MS = 1000 / 15; // 15 Hz max to respect free-tier WS message budget
+const INPUT_INTERVAL_MS = 1000 / 30; // 30 Hz input rate matching server tick
+const PING_INTERVAL_MS = 2000;
 
 function wsBaseUrl(): string {
   const raw = (import.meta.env as Record<string, string | undefined>).VITE_LEADERBOARD_API;
@@ -22,10 +24,15 @@ export class BattleNet {
   private lastInputAt = 0;
   private lastSentInput = { throttle: 0, steer: 0, boost: false };
   private seq = 0;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private hasOffset = false;
+
   connected = false;
   roomCode = "";
+  rttMs = 0;
+  serverOffsetMs = 0;
 
-  onSnapshot: (snap: BattleSnapshot) => void = () => {};
+  onSnapshot: (snap: BattleSnapshot, serverTimeMs: number) => void = () => {};
   onEvents: (events: BattleEvent[]) => void = () => {};
   onStatus: (status: BattleNetStatus, info?: string) => void = () => {};
   onError: (msg: string) => void = () => {};
@@ -51,6 +58,7 @@ export class BattleNet {
       quick: opts.quick ? "1" : "0",
       bots: opts.bots === false ? "0" : "1",
     });
+    if (opts.map) params.set("map", opts.map);
     const url = `${base}/api/battle/ws?${params.toString()}`;
 
     this.onStatus("connecting", code);
@@ -66,6 +74,7 @@ export class BattleNet {
 
     ws.addEventListener("open", () => {
       this.send({ type: "auth", token });
+      this.startPing();
     });
 
     ws.addEventListener("message", (ev) => {
@@ -81,6 +90,20 @@ export class BattleNet {
       if (type === "authed" || type === "welcome") {
         this.connected = true;
         this.onStatus("connected", code);
+        this.sendPing();
+        return;
+      }
+      if (type === "pong") {
+        const clientT = typeof msg.clientT === "number" ? msg.clientT : 0;
+        const serverTime = typeof msg.serverTime === "number" ? msg.serverTime : Date.now();
+        if (clientT > 0) {
+          const now = performance.now();
+          const sampleRtt = Math.max(1, now - clientT);
+          this.rttMs = this.rttMs > 0 ? this.rttMs * 0.75 + sampleRtt * 0.25 : sampleRtt;
+          const sampleOffset = serverTime - (Date.now() - sampleRtt * 0.5);
+          this.serverOffsetMs = this.hasOffset ? this.serverOffsetMs * 0.8 + sampleOffset * 0.2 : sampleOffset;
+          this.hasOffset = true;
+        }
         return;
       }
       if (type === "snapshot" && msg.data && typeof msg.data === "object") {
@@ -88,7 +111,8 @@ export class BattleNet {
           this.connected = true;
           this.onStatus("connected", code);
         }
-        this.onSnapshot(msg.data as BattleSnapshot);
+        const serverTime = typeof msg.serverTime === "number" ? msg.serverTime : Date.now() + this.serverOffsetMs;
+        this.onSnapshot(msg.data as BattleSnapshot, serverTime);
         return;
       }
       if (type === "events" && Array.isArray(msg.events)) {
@@ -101,8 +125,8 @@ export class BattleNet {
     });
 
     ws.addEventListener("close", (ev) => {
-      const wasActive = this.ws === ws;
-      if (wasActive) {
+      if (this.ws === ws) {
+        this.stopPing();
         this.ws = null;
         this.connected = false;
         if (ev.code === 4001) {
@@ -124,6 +148,23 @@ export class BattleNet {
     return true;
   }
 
+  private startPing() {
+    this.stopPing();
+    this.pingTimer = setInterval(() => this.sendPing(), PING_INTERVAL_MS);
+  }
+
+  private stopPing() {
+    if (this.pingTimer !== null) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private sendPing() {
+    if (!this.connected) return;
+    this.send({ type: "ping", clientT: performance.now() });
+  }
+
   private send(payload: Record<string, unknown>) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
@@ -133,31 +174,31 @@ export class BattleNet {
     }
   }
 
-  sendInput(input: KartInput) {
-    if (!this.connected) return;
+  /** Sends throttled input (30 Hz max, immediate on change, idle dedup) and returns monotonic seq or null if skipped. */
+  sendInput(input: KartInput): number | null {
+    if (!this.connected) return null;
     const now = performance.now();
-    if (now - this.lastInputAt < INPUT_INTERVAL_MS) return;
-
     const throttle = Math.max(-1, Math.min(1, Math.round(input.throttle * 100) / 100));
     const steer = Math.max(-1, Math.min(1, Math.round(input.steer * 100) / 100));
     const boost = !!input.boost;
 
+    const changed =
+      throttle !== this.lastSentInput.throttle ||
+      steer !== this.lastSentInput.steer ||
+      boost !== this.lastSentInput.boost;
+
     const idle = throttle === 0 && steer === 0 && !boost;
     const prevIdle = this.lastSentInput.throttle === 0 && this.lastSentInput.steer === 0 && !this.lastSentInput.boost;
-    if (idle && prevIdle) return;
 
-    if (
-      throttle === this.lastSentInput.throttle &&
-      steer === this.lastSentInput.steer &&
-      boost === this.lastSentInput.boost &&
-      now - this.lastInputAt < 250
-    ) {
-      return;
-    }
+    if (idle && prevIdle) return null;
+    if (!changed && now - this.lastInputAt < INPUT_INTERVAL_MS) return null;
+    if (changed && now - this.lastInputAt < INPUT_INTERVAL_MS * 0.5) return null;
 
     this.lastInputAt = now;
     this.lastSentInput = { throttle, steer, boost };
-    this.send({ type: "input", seq: ++this.seq, throttle, steer, boost });
+    const seq = ++this.seq;
+    this.send({ type: "input", seq, throttle, steer, boost, ct: now });
+    return seq;
   }
 
   sendReady(ready: boolean) {
@@ -166,6 +207,10 @@ export class BattleNet {
 
   sendSetBots(enabled: boolean) {
     this.send({ type: "setBots", enabled });
+  }
+
+  sendSetMap(mapId: MapId) {
+    this.send({ type: "setMap", mapId });
   }
 
   sendStart() {
@@ -177,9 +222,13 @@ export class BattleNet {
   }
 
   close() {
+    this.stopPing();
     const ws = this.ws;
     this.ws = null;
     this.connected = false;
+    this.hasOffset = false;
+    this.rttMs = 0;
+    this.serverOffsetMs = 0;
     this.lastSentInput = { throttle: 0, steer: 0, boost: false };
     if (ws) {
       try {
