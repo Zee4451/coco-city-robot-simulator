@@ -2,7 +2,9 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
 import { ArenaEngine, type BattleUIState } from "../arena/arenaEngine";
 import {
@@ -13,23 +15,63 @@ import {
   type KartState,
   type MapId,
 } from "../arena/shared";
+import { storeSettings } from "../engine/settings";
 import { useUI } from "../engine/store";
 import { cn } from "../utils/cn";
-import { Btn, Label, Panel, fmtTime } from "./common";
+import { fmtTime } from "./common";
 
-const ITEM_META: Record<ItemKind, { icon: string; name: string; tone: string }> = {
-  machinegun: { icon: "🔫", name: "Machine Gun", tone: "text-yellow-200 ring-yellow-400/55 bg-yellow-500/20" },
-  bullets: { icon: "⚡", name: "Bullets", tone: "text-cyan-200 ring-cyan-400/55 bg-cyan-500/20" },
-  rockets: { icon: "🚀", name: "Rockets", tone: "text-orange-200 ring-orange-400/55 bg-orange-500/20" },
-  cannonballs: { icon: "⚫", name: "Cannonballs", tone: "text-indigo-200 ring-indigo-300/50 bg-indigo-500/25" },
-  nuke: { icon: "☢️", name: "Nuke", tone: "text-lime-200 ring-lime-400/70 bg-lime-500/25" },
-  grenuke: { icon: "💣", name: "Grenuke", tone: "text-emerald-200 ring-orange-400/60 bg-emerald-500/20" },
-  snowball: { icon: "❄️", name: "Snowball", tone: "text-sky-100 ring-sky-300/60 bg-sky-400/25" },
-  mines: { icon: "💥", name: "Mines", tone: "text-rose-200 ring-rose-400/55 bg-rose-500/20" },
-  spikes: { icon: "⚔️", name: "Spikes", tone: "text-slate-100 ring-rose-300/60 bg-rose-500/25" },
-  invincible: { icon: "👑", name: "Invincible", tone: "text-amber-100 ring-amber-300/80 bg-amber-400/30" },
-  fakeloot: { icon: "🎁", name: "Fake Loot", tone: "text-pink-200 ring-pink-400/60 bg-pink-600/25" },
+const ITEM_META: Record<ItemKind, { icon: string; name: string; bg: string }> = {
+  machinegun: { icon: "🔫", name: "Machine Gun", bg: "from-[#ffe14d] to-[#e09b00]" },
+  bullets: { icon: "⚡", name: "Bullets", bg: "from-[#52e3ff] to-[#0094d4]" },
+  rockets: { icon: "🚀", name: "Rockets", bg: "from-[#ff9640] to-[#dc4405]" },
+  cannonballs: { icon: "⚫", name: "Cannonballs", bg: "from-[#7a89a8] to-[#36415c]" },
+  nuke: { icon: "☢️", name: "Nuke", bg: "from-[#c6ff3d] to-[#57a600]" },
+  grenuke: { icon: "💣", name: "Grenuke", bg: "from-[#67f27d] to-[#1a9c36]" },
+  snowball: { icon: "❄️", name: "Snowball", bg: "from-[#b8ecff] to-[#36a8e8]" },
+  mines: { icon: "💥", name: "Mines", bg: "from-[#ff6b8b] to-[#d41e49]" },
+  spikes: { icon: "⚔️", name: "Spikes", bg: "from-[#e2e8f0] to-[#9b2c4e]" },
+  invincible: { icon: "👑", name: "Invincible", bg: "from-[#fff06b] via-[#ffaa19] to-[#ff4d94]" },
+  fakeloot: { icon: "🎁", name: "Fake Loot", bg: "from-[#ff6ec7] to-[#b8175d]" },
 };
+
+const WEAPON_LABELS: Record<string, string> = {
+  machinegun: "Machine Gun",
+  mg: "Machine Gun",
+  bullets: "Bullets",
+  bullet: "Bullets",
+  rockets: "Rocket",
+  rocket: "Rocket",
+  cannonballs: "Cannonball",
+  cannonball: "Cannonball",
+  nuke: "Nuke",
+  grenuke: "Lob Grenuke",
+  lobgrenuke: "Lob Grenuke",
+  snowball: "Snowball",
+  mines: "Mine",
+  mine: "Mine",
+  spikes: "Spikes",
+  invincible: "Invincibility",
+  fakeloot: "Fake Loot Box",
+};
+
+const OUTLINE: CSSProperties = {
+  textShadow:
+    "0 2px 0 rgba(8,22,58,0.92), -1px -1px 0 rgba(8,22,58,0.75), 1px -1px 0 rgba(8,22,58,0.75), -1px 1px 0 rgba(8,22,58,0.75), 1px 1px 0 rgba(8,22,58,0.75)",
+};
+
+const LOGO_SHADOW: CSSProperties = {
+  textShadow:
+    "0 5px 0 #0a2154, 0 10px 22px rgba(0,0,0,0.42), -2.5px -2.5px 0 #0a2154, 2.5px -2.5px 0 #0a2154, -2.5px 2.5px 0 #0a2154, 2.5px 2.5px 0 #0a2154",
+};
+
+const BLUE_PILL =
+  "select-none rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] font-black text-white shadow-[0_4px_0_rgba(10,33,84,0.72),0_6px_14px_rgba(0,0,0,0.28)] transition hover:brightness-110 active:translate-y-[2px] active:shadow-[0_2px_0_rgba(10,33,84,0.72)] disabled:opacity-50";
+
+const PLAY_BTN =
+  "select-none rounded-2xl border-[3px] border-white bg-gradient-to-b from-[#ffe94d] via-[#ffa612] to-[#ff6700] font-black uppercase tracking-wider text-white shadow-[0_6px_0_#9e3400,0_14px_30px_rgba(0,0,0,0.45)] transition hover:scale-[1.03] hover:brightness-105 active:translate-y-[3px] active:scale-[0.99] active:shadow-[0_3px_0_#9e3400]";
+
+const CARTOON_MODAL =
+  "rounded-3xl border-[3px] border-white/95 bg-gradient-to-b from-[#2586f7]/95 to-[#124aa3]/95 text-white shadow-[0_8px_0_rgba(9,24,62,0.75),0_20px_42px_rgba(0,0,0,0.5)]";
 
 interface BattleTopRow {
   playerId: string;
@@ -42,6 +84,17 @@ interface BattleTopRow {
 }
 
 const swatchHex = (hex: number) => `#${(hex & 0xffffff).toString(16).padStart(6, "0")}`;
+
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+
+function formatWeapon(raw: string): string {
+  const key = raw.toLowerCase().replace(/[^a-z]/g, "");
+  return WEAPON_LABELS[key] ?? raw;
+}
 
 function apiBase(): string {
   const raw = (import.meta.env as Record<string, string | undefined>).VITE_LEADERBOARD_API;
@@ -56,6 +109,53 @@ function makeRoomCode(): string {
   return out;
 }
 
+type ExtendedUIState = BattleUIState & {
+  mapId?: MapId;
+  rttMs?: number;
+  smashedBanner?: { killer: string; weapon: string; until: number } | null;
+};
+
+type ExtendedEngine = ArenaEngine & {
+  setMap?: (id: MapId) => void;
+  drawMinimap?: (canvas: HTMLCanvasElement | null) => void;
+  startOffline: (botsCount?: number, mapId?: MapId) => void;
+  startOnline: (opts: { room: string; quick?: boolean; botsEnabled?: boolean; mapId?: MapId }) => boolean;
+};
+
+function RadarMinimap({
+  engineRef,
+  className = "",
+}: {
+  engineRef: RefObject<ExtendedEngine | null>;
+  className?: string;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < 33) return;
+      last = now;
+      engineRef.current?.drawMinimap?.(ref.current);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [engineRef]);
+
+  return (
+    <div
+      className={cn(
+        "pointer-events-none overflow-hidden rounded-full border-[3px] border-white/95 bg-[#124ea8]/78 shadow-[0_4px_0_rgba(9,24,62,0.65),0_10px_22px_rgba(0,0,0,0.38)]",
+        className,
+      )}
+    >
+      <canvas ref={ref} width={152} height={152} className="block h-full w-full" />
+    </div>
+  );
+}
+
 function MapPickerGrid({
   selected,
   disabled = false,
@@ -66,7 +166,7 @@ function MapPickerGrid({
   onSelect: (id: MapId) => void;
 }) {
   return (
-    <div className="grid max-h-[34vh] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-4">
+    <div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-4">
       {MAP_LIST.map((m) => {
         const active = m.id === selected;
         const accent = swatchHex(m.accent);
@@ -77,22 +177,22 @@ function MapPickerGrid({
             disabled={disabled}
             onClick={() => onSelect(m.id)}
             className={cn(
-              "flex flex-col rounded-xl border p-2 text-left transition",
+              "flex flex-col rounded-2xl border-2 p-2.5 text-left transition",
               active
-                ? "border-white/60 bg-white/14 shadow-md"
-                : "border-white/10 bg-slate-950/75 hover:border-white/30 hover:bg-white/8",
-              disabled && !active && "opacity-55",
+                ? "border-[#ffe14d] bg-[#0e3f8f]/95 shadow-[0_3px_0_#9e6c00]"
+                : "border-white/35 bg-[#0f3f8f]/55 hover:border-white/80 hover:bg-[#1956ba]/75",
+              disabled && !active && "opacity-60",
               disabled && "cursor-default",
             )}
           >
-            <div className="mb-1 h-1 w-full rounded-full" style={{ backgroundColor: accent }} />
-            <div className="flex items-center gap-1.5">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: accent }} />
-              <span className="truncate text-[11px] font-black leading-tight text-white">
+            <div className="mb-1.5 h-1.5 w-full rounded-full" style={{ backgroundColor: accent }} />
+            <div className="flex items-start gap-1.5">
+              <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/70" style={{ backgroundColor: accent }} />
+              <span className="text-[11px] font-extrabold leading-tight text-white sm:text-xs" style={OUTLINE}>
                 {m.name}
               </span>
             </div>
-            <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-slate-400">
+            <div className="mt-1 line-clamp-2 text-[10px] font-semibold leading-snug text-sky-100/90">
               {m.tip}
             </div>
           </button>
@@ -165,41 +265,43 @@ function BattleJoystick({
         e.stopPropagation();
         reset();
       }}
-      className="pointer-events-auto relative flex h-[108px] w-[108px] touch-none select-none items-center justify-center rounded-full bg-slate-950/65 ring-2 ring-white/20"
+      className="pointer-events-auto relative flex h-[106px] w-[106px] touch-none select-none items-center justify-center rounded-full border-[3px] border-white/80 bg-[#1452b5]/55 shadow-[0_4px_0_rgba(9,24,62,0.55)]"
     >
       <div
         className={cn(
-          "pointer-events-none absolute rounded-full bg-white/10",
-          axis === "y" ? "h-[78%] w-3" : "h-3 w-[78%]",
+          "pointer-events-none absolute rounded-full bg-white/20",
+          axis === "y" ? "h-[76%] w-3" : "h-3 w-[76%]",
         )}
       />
       <span
         className={cn(
-          "pointer-events-none absolute text-[9px] font-bold text-slate-300/80",
-          axis === "y" ? "top-2" : "left-2.5",
+          "pointer-events-none absolute text-[10px] font-black text-white/90",
+          axis === "y" ? "top-1.5" : "left-2",
         )}
+        style={OUTLINE}
       >
         {hintA}
       </span>
       <span
         className={cn(
-          "pointer-events-none absolute text-[9px] font-bold text-slate-300/80",
-          axis === "y" ? "bottom-2" : "right-2.5",
+          "pointer-events-none absolute text-[10px] font-black text-white/90",
+          axis === "y" ? "bottom-1.5" : "right-2",
         )}
+        style={OUTLINE}
       >
         {hintB}
       </span>
       <div
         className={cn(
-          "pointer-events-none flex h-11 w-11 items-center justify-center rounded-full shadow-lg shadow-black/60 ring-2 ring-white/40 transition-transform",
+          "pointer-events-none flex h-11 w-11 items-center justify-center rounded-full border-2 border-white shadow-[0_3px_8px_rgba(0,0,0,0.45)] transition-transform",
           knob === 0 ? "duration-100" : "duration-0",
           accentClass,
         )}
         style={{
-          transform: axis === "y" ? `translateY(${knob * 30}px)` : `translateX(${knob * 30}px)`,
+          transform: axis === "y" ? `translateY(${knob * 28}px)` : `translateX(${knob * 28}px)`,
         }}
       >
-        <span className="h-2.5 w-2.5 rounded-full bg-white/80" />
+        <span className="h-3 w-3 rounded-full bg-white/90" />
       </div>
     </div>
   );
@@ -207,14 +309,14 @@ function BattleJoystick({
 
 function StandingsTable({ rows, myId }: { rows: BattleStanding[]; myId: string }) {
   return (
-    <div className="overflow-x-auto rounded-xl bg-slate-950/80 ring-1 ring-white/10">
+    <div className="overflow-x-auto rounded-2xl border-2 border-white/60 bg-[#0d3b8a]/85">
       <table className="w-full min-w-[300px] border-collapse text-xs">
         <thead>
-          <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <tr className="border-b-2 border-white/25 bg-[#0a2b6b]/80 text-[10px] font-black uppercase tracking-wider text-sky-100">
             <th className="py-2 pl-2 text-center">#</th>
-            <th className="py-2 pr-2 text-left">Operator</th>
+            <th className="py-2 pr-2 text-left">Driver</th>
             <th className="py-2 pr-2 text-right">KOs</th>
-            <th className="py-2 pr-2 text-right">Deaths</th>
+            <th className="py-2 pr-2 text-right">D</th>
             <th className="py-2 pr-2 text-right">DMG</th>
           </tr>
         </thead>
@@ -225,30 +327,38 @@ function StandingsTable({ rows, myId }: { rows: BattleStanding[]; myId: string }
               <tr
                 key={r.id}
                 className={cn(
-                  "border-b border-white/6",
-                  isMe ? "bg-pink-500/15 font-bold text-white" : "text-slate-200",
+                  "border-b border-white/15 font-bold",
+                  isMe ? "bg-[#ffe14d] text-[#10234d]" : "text-white",
                 )}
               >
                 <td className="w-9 py-2 pl-2 text-center">
-                  {r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : `#${r.rank}`}
+                  {r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : r.rank}
                 </td>
                 <td className="max-w-[140px] py-2 pr-2">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
+                      className={cn(
+                        "h-3 w-3 shrink-0 rounded-full ring-2",
+                        isMe ? "ring-[#10234d]/60" : "ring-white/80",
+                      )}
                       style={{ backgroundColor: swatchHex(r.livery) }}
                     />
                     <span className="truncate">{r.bot ? r.name : `@${r.name}`}</span>
                     {r.bot && (
-                      <span className="rounded bg-white/10 px-1 py-px text-[9px] font-bold text-slate-300">
+                      <span
+                        className={cn(
+                          "rounded px-1 py-px text-[9px] font-black",
+                          isMe ? "bg-[#10234d]/20 text-[#10234d]" : "bg-white/20 text-sky-100",
+                        )}
+                      >
                         BOT
                       </span>
                     )}
                   </div>
                 </td>
-                <td className="py-2 pr-2 text-right font-mono text-emerald-300">{r.kills}</td>
-                <td className="py-2 pr-2 text-right font-mono text-rose-300">{r.deaths}</td>
-                <td className="py-2 pr-2 text-right font-mono text-amber-200">{Math.round(r.damageDealt)}</td>
+                <td className="py-2 pr-2 text-right font-mono">{r.kills}</td>
+                <td className="py-2 pr-2 text-right font-mono">{r.deaths}</td>
+                <td className="py-2 pr-2 text-right font-mono">{Math.round(r.damageDealt)}</td>
               </tr>
             );
           })}
@@ -289,42 +399,42 @@ function BattleToppersTab() {
     };
   }, [base]);
 
-  if (loading) return <div className="py-6 text-center text-xs text-slate-400">Loading Battle Toppers…</div>;
-  if (err) return <div className="py-6 text-center text-xs text-slate-400">{err}</div>;
-  if (!rows.length) return <div className="py-6 text-center text-xs text-slate-400">No online arena matches yet.</div>;
+  if (loading) return <div className="py-6 text-center text-xs font-bold text-sky-100">Loading Battle Toppers…</div>;
+  if (err) return <div className="py-6 text-center text-xs font-bold text-sky-100">{err}</div>;
+  if (!rows.length) return <div className="py-6 text-center text-xs font-bold text-sky-100">No online arena matches yet.</div>;
 
   return (
-    <div className="max-h-72 overflow-auto rounded-xl bg-slate-950/80 ring-1 ring-white/10">
+    <div className="max-h-72 overflow-auto rounded-2xl border-2 border-white/60 bg-[#0d3b8a]/85">
       <table className="w-full min-w-[300px] border-collapse text-xs">
         <thead>
-          <tr className="border-b border-white/10 bg-slate-950/60 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <tr className="border-b-2 border-white/25 bg-[#0a2b6b]/80 text-[10px] font-black uppercase tracking-wider text-sky-100">
             <th className="py-2 pl-2 text-center">#</th>
-            <th className="py-2 pr-2 text-left">Operator</th>
+            <th className="py-2 pr-2 text-left">Driver</th>
             <th className="py-2 pr-2 text-right">Wins</th>
             <th className="py-2 pr-2 text-right">KOs</th>
-            <th className="py-2 pr-2 text-right">Deaths</th>
+            <th className="py-2 pr-2 text-right">D</th>
             <th className="py-2 pr-2 text-right">Matches</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.playerId} className="border-b border-white/6 text-slate-200">
+            <tr key={r.playerId} className="border-b border-white/15 font-bold text-white">
               <td className="w-9 py-2 pl-2 text-center">
-                {i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `#${i + 1}`}
+                {i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}
               </td>
               <td className="max-w-[130px] py-2 pr-2">
                 <div className="flex items-center gap-1.5">
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
+                    className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white/80"
                     style={{ backgroundColor: swatchHex(r.livery) }}
                   />
-                  <span className="truncate font-semibold">@{r.name}</span>
+                  <span className="truncate">@{r.name}</span>
                 </div>
               </td>
-              <td className="py-2 pr-2 text-right font-mono font-bold text-amber-300">{r.wins}</td>
-              <td className="py-2 pr-2 text-right font-mono text-emerald-300">{r.kills}</td>
-              <td className="py-2 pr-2 text-right font-mono text-rose-300">{r.deaths}</td>
-              <td className="py-2 pr-2 text-right font-mono text-slate-300">{r.matches}</td>
+              <td className="py-2 pr-2 text-right font-mono text-[#ffe14d]">{r.wins}</td>
+              <td className="py-2 pr-2 text-right font-mono text-emerald-200">{r.kills}</td>
+              <td className="py-2 pr-2 text-right font-mono text-rose-200">{r.deaths}</td>
+              <td className="py-2 pr-2 text-right font-mono text-sky-100">{r.matches}</td>
             </tr>
           ))}
         </tbody>
@@ -333,27 +443,19 @@ function BattleToppersTab() {
   );
 }
 
-type ExtendedUIState = BattleUIState & {
-  mapId?: MapId;
-  rttMs?: number;
-};
-
-type ExtendedEngine = ArenaEngine & {
-  setMap?: (id: MapId) => void;
-  startOffline: (botsCount?: number, mapId?: MapId) => void;
-  startOnline: (opts: { room: string; quick?: boolean; botsEnabled?: boolean; mapId?: MapId }) => boolean;
-};
-
 export function BattleView({ onExit }: { onExit: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ExtendedEngine | null>(null);
+  const lastVolRef = useRef(0.6);
+
   const [st, setSt] = useState<ExtendedUIState | null>(null);
-  const [lobbyTab, setLobbyTab] = useState<"play" | "toppers">("play");
+  const [modal, setModal] = useState<"none" | "maps" | "toppers" | "create" | "join">("none");
   const [selectedMap, setSelectedMap] = useState<MapId>("standard");
   const [joinCode, setJoinCode] = useState("");
   const [privateBots, setPrivateBots] = useState(true);
   const [copied, setCopied] = useState(false);
   const [steerBtn, setSteerBtn] = useState<-1 | 0 | 1>(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const settings = useUI((s) => s.settings);
   const controls = useUI((s) => s.controls);
@@ -365,6 +467,10 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     (settings.controlMode === "auto" && controls.isTouchDevice);
 
   useEffect(() => {
+    if (settings.volume > 0) lastVolRef.current = settings.volume;
+  }, [settings.volume]);
+
+  useEffect(() => {
     let cancelled = false;
     let engine: ExtendedEngine | null = null;
     let unsub: (() => void) | null = null;
@@ -374,7 +480,10 @@ export function BattleView({ onExit }: { onExit: () => void }) {
       engineRef.current = engine;
       setSt(engine.getState() as ExtendedUIState);
       unsub = engine.onState((next) => {
-        if (!cancelled) setSt(next as ExtendedUIState);
+        if (!cancelled) {
+          setSt(next as ExtendedUIState);
+          setNowMs(Date.now());
+        }
       });
     }, 0);
     return () => {
@@ -386,9 +495,20 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     };
   }, []);
 
+  // Expire smashed banner automatically without polling when none is active.
+  useEffect(() => {
+    const until = st?.smashedBanner?.until ?? 0;
+    if (!until) return;
+    const rem = until - Date.now();
+    if (rem <= 0) return;
+    const t = setTimeout(() => setNowMs(Date.now()), rem + 40);
+    return () => clearTimeout(t);
+  }, [st?.smashedBanner?.until]);
+
   const snap = st?.snapshot ?? null;
   const phase = snap?.phase ?? "lobby";
-  const inLobby = !st || st.mode === "idle" || phase === "lobby";
+  const isIdle = !st || st.mode === "idle";
+  const inRoomLobby = !!st && st.mode !== "idle" && phase === "lobby";
   const inMatch = !!st && st.mode !== "idle" && (phase === "countdown" || phase === "playing");
   const ended = !!st && st.mode !== "idle" && phase === "ended";
   const players = snap?.players ?? [];
@@ -397,6 +517,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   const activeMapId: MapId = st?.mapId ?? snap?.mapId ?? selectedMap;
   const activeMap = getMap(activeMapId);
   const rttMs = Math.round(st?.rttMs ?? 0);
+  const fps = Math.round(st?.fps ?? 0);
+  const muted = settings.volume <= 0.001;
 
   const standings: BattleStanding[] = snap?.standings ??
     [...players]
@@ -412,9 +534,21 @@ export function BattleView({ onExit }: { onExit: () => void }) {
         rank: i + 1,
       }));
 
+  const myStandingRank = standings.find((r) => r.id === st?.myId)?.rank ?? 1;
+  const smashed =
+    st?.smashedBanner && nowMs < st.smashedBanner.until ? st.smashedBanner : null;
+
+  const toggleMute = () => {
+    const nextVol = muted ? Math.max(0.2, lastVolRef.current || 0.6) : 0;
+    const next = { ...useUI.getState().settings, volume: nextVol };
+    useUI.setState({ settings: next });
+    storeSettings(next);
+  };
+
   const startQuick = () => {
     const e = engineRef.current;
     if (!e) return;
+    setModal("none");
     if (onlineReady) e.startOnline({ room: "QUICK1", quick: true, botsEnabled: true });
     else e.startOffline(5, selectedMap);
   };
@@ -422,6 +556,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   const createPrivate = () => {
     const e = engineRef.current;
     if (!e) return;
+    setModal("none");
     const code = makeRoomCode();
     if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots, mapId: selectedMap });
     else e.startOffline(privateBots ? 5 : 1, selectedMap);
@@ -431,6 +566,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     const e = engineRef.current;
     const code = joinCode.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
     if (!e || code.length < 4) return;
+    setModal("none");
     if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots });
   };
 
@@ -449,10 +585,15 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   };
 
   const hpPct = me ? Math.max(0, Math.min(100, (me.hp / Math.max(1, me.maxHp)) * 100)) : 100;
+  const hpFillClass =
+    hpPct <= 25
+      ? "from-[#ff6b6b] to-[#dc2626]"
+      : hpPct <= 55
+        ? "from-[#ffe14d] to-[#f59e0b]"
+        : "from-[#7de2ff] to-[#1ea7ff]";
   const itemMeta = me?.item ? ITEM_META[me.item] : null;
   const scale = Math.max(0.8, Math.min(1.3, settings.touchScale ?? 1));
   const opacity = Math.max(0.3, Math.min(1, settings.touchOpacity ?? 0.85));
-  const rttTone = rttMs <= 75 ? "text-emerald-300" : rttMs <= 140 ? "text-amber-300" : "text-rose-300";
 
   const setBtnSteer = (dir: -1 | 0 | 1) => {
     setSteerBtn(dir);
@@ -461,354 +602,527 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   };
 
   return (
-    <main className="fixed inset-0 select-none overflow-hidden bg-slate-950 text-white">
+    <main className="fixed inset-0 select-none overflow-hidden bg-[#2b6be0] text-white">
       <div ref={hostRef} className="absolute inset-0 touch-none" />
 
-      {/* Pre-match Lobby / Mode Chooser */}
-      {inLobby && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 safe-top safe-bottom safe-x sm:p-4">
-          <Panel noBlur className="my-auto max-h-[94dvh] w-full max-w-xl space-y-2.5 overflow-y-auto p-4 shadow-2xl sm:space-y-3 sm:p-5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <Label>Multiplayer · Arena</Label>
-                <h1 className="text-xl font-black leading-tight tracking-tight sm:text-2xl">
-                  Coco <span className="bg-gradient-to-r from-pink-400 to-orange-400 bg-clip-text text-transparent">Smash Kart</span>
-                </h1>
-              </div>
-              <Btn className="px-2.5 py-1 text-xs" onClick={onExit}>Exit to City</Btn>
+      {/* ================================================================ */}
+      {/* 1. TRANSPARENT LOBBY OVERLAY (shows live rotating 3D Coco!)      */}
+      {/* ================================================================ */}
+      {isIdle && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 safe-top safe-bottom safe-x sm:p-5">
+          {/* Top Row: Left utility pills | Center Logo | Right Exit + Sound */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="pointer-events-auto flex flex-col gap-2 sm:flex-row">
+              <button
+                onClick={() => setModal("maps")}
+                className={cn(BLUE_PILL, "flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm")}
+              >
+                <span>🗺️</span>
+                <span style={OUTLINE}>Maps</span>
+                <span
+                  className="h-2.5 w-2.5 rounded-full ring-1 ring-white/80"
+                  style={{ backgroundColor: swatchHex(getMap(selectedMap).accent) }}
+                />
+              </button>
+              <button
+                onClick={() => setModal("toppers")}
+                className={cn(BLUE_PILL, "flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm")}
+              >
+                <span>🏆</span>
+                <span style={OUTLINE}>Toppers</span>
+              </button>
             </div>
 
-            {st?.mode === "idle" ? (
-              <>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-950/90 p-1 ring-1 ring-white/10">
-                  <button
-                    onClick={() => setLobbyTab("play")}
-                    className={cn(
-                      "rounded-lg py-1.5 text-xs font-bold transition",
-                      lobbyTab === "play" ? "bg-pink-500 text-white" : "text-slate-300 hover:bg-white/8",
-                    )}
-                  >
-                    Play Arena
-                  </button>
-                  <button
-                    onClick={() => setLobbyTab("toppers")}
-                    className={cn(
-                      "rounded-lg py-1.5 text-xs font-bold transition",
-                      lobbyTab === "toppers" ? "bg-pink-500 text-white" : "text-slate-300 hover:bg-white/8",
-                    )}
-                  >
-                    Battle Toppers
-                  </button>
-                </div>
-
-                {lobbyTab === "toppers" ? (
-                  <BattleToppersTab />
-                ) : (
-                  <div className="space-y-2.5">
-                    <button
-                      onClick={startQuick}
-                      className="w-full rounded-xl bg-gradient-to-r from-pink-600 via-rose-500 to-orange-500 px-4 py-2.5 text-left text-white shadow-lg shadow-pink-600/25 ring-1 ring-white/25 transition hover:brightness-110 active:scale-[0.99]"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-black">
-                          ⚡ Quick Match {onlineReady ? "(Online)" : "(Local Practice)"}
-                        </span>
-                        <span className="rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200 ring-1 ring-white/20">
-                          Auto-Rotating 8 Maps
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-white/85">
-                        {onlineReady ? "Live multiplayer rooms with AI fill & 11 weapons" : "Instant 6-kart battle against AI bots"}
-                      </div>
-                    </button>
-
-                    {/* 8-Map Picker Grid */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <Label>Select Arena Map (8 Maps)</Label>
-                        <span className="text-[10px] font-semibold text-slate-300">
-                          {getMap(selectedMap).name}
-                        </span>
-                      </div>
-                      <MapPickerGrid selected={selectedMap} onSelect={setSelectedMap} />
-                    </div>
-
-                    <div className="space-y-2 rounded-xl bg-white/6 p-2.5 ring-1 ring-white/10">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-200">Private Room</span>
-                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                          <input
-                            type="checkbox"
-                            className="accent-pink-500"
-                            checked={privateBots}
-                            onChange={(e) => setPrivateBots(e.target.checked)}
-                          />
-                          Bots {privateBots ? "ON" : "OFF"}
-                        </label>
-                      </div>
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                        <Btn className="w-full text-xs" onClick={createPrivate}>
-                          ＋ Create Private Room
-                        </Btn>
-                        <Btn className="w-full text-xs" onClick={() => engineRef.current?.startOffline(5, selectedMap)}>
-                          🤖 Practice vs Bots (Offline)
-                        </Btn>
-                      </div>
-                      {onlineReady && (
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={8}
-                            value={joinCode}
-                            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                            onKeyDown={(e) => e.stopPropagation()}
-                            placeholder="Room code (e.g. K7M2)"
-                            autoComplete="off"
-                            data-lpignore="true"
-                            data-1p-ignore="true"
-                            className="min-w-0 flex-1 rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs uppercase text-white placeholder-slate-500 ring-1 ring-white/15 focus:outline-none focus:ring-pink-400"
-                          />
-                          <Btn tone="active" className="px-3 py-1.5 text-xs" disabled={joinCode.trim().length < 4} onClick={joinPrivate}>
-                            Join
-                          </Btn>
-                        </div>
-                      )}
-                    </div>
-
-                    {!onlineReady && (
-                      <div className="text-center text-[10px] text-slate-400">
-                        Sign in online to play live multiplayer rooms &amp; climb Battle Toppers.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              /* Active Room Lobby Roster */
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-white/6 px-3 py-2 ring-1 ring-white/10">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Room Code</div>
-                    <div className="font-mono text-lg font-black tracking-widest text-cyan-300">
-                      {st?.roomCode || "LOCAL"}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {st?.roomCode && (
-                      <Btn className="px-2.5 py-1 text-xs" onClick={copyCode}>
-                        {copied ? "Copied!" : "Copy"}
-                      </Btn>
-                    )}
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ring-1",
-                        st?.mode === "online"
-                          ? "bg-emerald-500/15 text-emerald-300 ring-emerald-400/35"
-                          : "bg-white/8 text-slate-300 ring-white/15",
-                      )}
-                    >
-                      {st?.mode === "online" ? st.netStatus : "Offline"}
-                    </span>
-                  </div>
-                </div>
-
-                {st?.error && (
-                  <div className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-300 ring-1 ring-red-400/30">
-                    {st.error}
-                  </div>
-                )}
-
-                {/* Map Picker inside Private/Offline Lobby (host controls, non-host locked) */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label>{isHost ? "Arena Map (Host Select)" : "Arena Map"}</Label>
-                    <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-200">
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
-                      {activeMap.name}
-                    </span>
-                  </div>
-                  <MapPickerGrid
-                    selected={activeMapId}
-                    disabled={!isHost}
-                    onSelect={handleLobbyMapPick}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <Label>Players ({players.length}/6)</Label>
-                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                    {players.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between rounded-lg bg-slate-950/80 px-2.5 py-1.5 text-xs ring-1 ring-white/8"
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/30"
-                            style={{ backgroundColor: swatchHex(p.livery) }}
-                          />
-                          <span className="truncate font-semibold">{p.bot ? p.name : `@${p.name}`}</span>
-                          {p.bot && <span className="rounded bg-white/10 px-1 text-[9px] font-bold text-slate-300">BOT</span>}
-                          {snap?.hostId === p.id && <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-200">HOST</span>}
-                        </div>
-                        <span className={cn("font-bold", p.ready || p.bot ? "text-emerald-300" : "text-slate-400")}>
-                          {p.ready || p.bot ? "Ready" : "Wait"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {isHost && (
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg bg-white/6 px-3 py-1.5 text-xs ring-1 ring-white/10">
-                    <span>Fill empty slots with AI bots</span>
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-pink-500"
-                      checked={snap?.botsEnabled ?? true}
-                      onChange={(e) => engineRef.current?.setBotsEnabled(e.target.checked)}
-                    />
-                  </label>
-                )}
-
-                <div className="flex gap-2">
-                  {isHost ? (
-                    <Btn tone="primary" className="flex-1" onClick={() => engineRef.current?.startMatch()}>
-                      Start Match
-                    </Btn>
-                  ) : (
-                    <Btn
-                      tone={me?.ready ? "active" : "primary"}
-                      className="flex-1"
-                      onClick={() => engineRef.current?.setReady(!me?.ready)}
-                    >
-                      {me?.ready ? "✓ Ready" : "Ready Up"}
-                    </Btn>
-                  )}
-                  <Btn onClick={() => engineRef.current?.leaveRoom()}>Leave Room</Btn>
-                </div>
+            {/* Chunky Glossy Logo */}
+            <div className="pointer-events-none flex flex-col items-center text-center">
+              <div className="flex items-baseline gap-1.5 text-3xl font-black italic tracking-tight sm:text-5xl md:text-6xl">
+                <span className="text-[#45beff]" style={LOGO_SHADOW}>COCO</span>
+                <span className="text-[#ff6a1a]" style={LOGO_SHADOW}>SMASH</span>
               </div>
-            )}
-          </Panel>
+              <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/75 bg-[#124ca6]/75 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-[#ffe14d] shadow-md sm:text-[11px]">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: swatchHex(getMap(selectedMap).accent) }} />
+                {onlineReady ? "Online · Auto-Rotate 8 Maps" : `Local · ${getMap(selectedMap).name}`}
+              </div>
+            </div>
+
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                onClick={toggleMute}
+                aria-label={muted ? "Unmute sound" : "Mute sound"}
+                className={cn(BLUE_PILL, "flex h-9 w-9 items-center justify-center text-sm sm:h-10 sm:w-10")}
+              >
+                {muted ? "🔇" : "🔊"}
+              </button>
+              <button
+                onClick={onExit}
+                className={cn(BLUE_PILL, "whitespace-nowrap px-3 py-2 text-xs sm:px-3.5 sm:text-sm")}
+              >
+                <span style={OUTLINE}>
+                  <span className="sm:hidden">Exit</span>
+                  <span className="hidden sm:inline">Exit to City</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom-Center: Huge Yellow-Orange PLAY + Twin Blue Create / Join */}
+          <div className="pointer-events-auto mx-auto flex w-full max-w-xs flex-col items-center gap-2.5 pb-1 sm:max-w-sm sm:gap-3 sm:pb-3">
+            <button
+              onClick={startQuick}
+              className={cn(PLAY_BTN, "w-full py-3.5 text-2xl sm:py-4 sm:text-3xl")}
+              style={LOGO_SHADOW}
+            >
+              PLAY
+            </button>
+
+            <div className="grid w-full grid-cols-2 gap-2.5">
+              <button
+                onClick={() => setModal("create")}
+                className={cn(BLUE_PILL, "px-4 py-2 text-sm sm:py-2.5 sm:text-base")}
+              >
+                <span style={OUTLINE}>Create</span>
+              </button>
+              <button
+                onClick={() => setModal("join")}
+                className={cn(BLUE_PILL, "px-4 py-2 text-sm sm:py-2.5 sm:text-base")}
+              >
+                <span style={OUTLINE}>Join</span>
+              </button>
+            </div>
+
+            <button
+              onClick={() => engineRef.current?.startOffline(5, selectedMap)}
+              className="rounded-full border border-white/60 bg-[#0d3b8a]/70 px-3.5 py-1 text-[11px] font-bold text-sky-100 shadow hover:bg-[#1750b3]/85"
+            >
+              Practice vs Bots ({getMap(selectedMap).name})
+            </button>
+          </div>
         </div>
       )}
 
-      {/* In-Match HUD */}
-      {inMatch && snap && (
-        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden safe-top safe-bottom safe-x">
-          {/* Top-left: HP + Status Timers */}
-          <div className="absolute left-2 top-2 flex flex-col items-start gap-1 sm:left-4 sm:top-3">
-            <div className="w-32 rounded-xl bg-slate-950/82 px-2.5 py-1.5 ring-1 ring-white/15 sm:w-44 sm:py-2">
-              <div className="flex justify-between font-mono text-[11px] font-bold">
-                <span>HP</span>
-                <span className={hpPct <= 25 ? "text-red-300" : hpPct <= 55 ? "text-amber-300" : "text-emerald-300"}>
-                  {Math.round(me?.hp ?? 0)}
-                </span>
+      {/* Lobby Popover Modals: Maps / Toppers / Create / Join (noBlur safe!) */}
+      {isIdle && modal !== "none" && (
+        <div
+          className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#071c4a]/65 p-3 safe-top safe-bottom safe-x"
+          onClick={() => setModal("none")}
+        >
+          <div
+            className={cn(CARTOON_MODAL, "my-auto max-h-[92dvh] w-full space-y-3 overflow-y-auto p-4 sm:p-5", modal === "maps" || modal === "create" ? "max-w-[700px]" : "max-w-xl")}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xl font-black uppercase tracking-wide text-white" style={OUTLINE}>
+                {modal === "maps"
+                  ? "Select Arena Map"
+                  : modal === "toppers"
+                    ? "Battle Toppers"
+                    : modal === "create"
+                      ? "Create Private Room"
+                      : "Join Room"}
+              </h2>
+              <button
+                onClick={() => setModal("none")}
+                className={cn(BLUE_PILL, "h-8 w-8 text-xs")}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            {modal === "maps" && (
+              <>
+                <div className="flex items-center justify-between rounded-2xl border border-white/30 bg-[#0d3b8a]/65 px-3 py-1.5 text-xs font-bold">
+                  <span className="text-sky-100">Quick Match: Auto-Rotate 8 Maps</span>
+                  <span className="text-[#ffe14d]">Pick: {getMap(selectedMap).name}</span>
+                </div>
+                <MapPickerGrid selected={selectedMap} onSelect={setSelectedMap} />
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      setModal("none");
+                      engineRef.current?.startOffline(5, selectedMap);
+                    }}
+                    className={cn(PLAY_BTN, "flex-1 py-2.5 text-base")}
+                    style={OUTLINE}
+                  >
+                    Play {getMap(selectedMap).name}
+                  </button>
+                  <button onClick={() => setModal("none")} className={cn(BLUE_PILL, "px-4 py-2 text-xs")}>
+                    Done
+                  </button>
+                </div>
+              </>
+            )}
+
+            {modal === "toppers" && <BattleToppersTab />}
+
+            {modal === "create" && (
+              <div className="space-y-3">
+                <MapPickerGrid selected={selectedMap} onSelect={setSelectedMap} />
+                <label className="flex cursor-pointer items-center justify-between rounded-2xl border-2 border-white/40 bg-[#0d3b8a]/70 px-3.5 py-2.5 text-xs font-bold">
+                  <span>Fill empty slots with AI bots</span>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[#ffe14d]"
+                    checked={privateBots}
+                    onChange={(e) => setPrivateBots(e.target.checked)}
+                  />
+                </label>
+                <button
+                  onClick={createPrivate}
+                  className={cn(PLAY_BTN, "w-full py-3 text-lg")}
+                  style={OUTLINE}
+                >
+                  Create &amp; Enter Room
+                </button>
               </div>
-              <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className={cn(
-                    "h-full transition-all duration-100",
-                    hpPct <= 25 ? "bg-red-500" : hpPct <= 55 ? "bg-amber-400" : "bg-emerald-400",
-                  )}
-                  style={{ width: `${hpPct}%` }}
-                />
+            )}
+
+            {modal === "join" && (
+              <div className="space-y-3">
+                {onlineReady ? (
+                  <>
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={joinCode}
+                      onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder="Enter room code (e.g. K7M2)"
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      className="w-full rounded-2xl border-2 border-white/80 bg-[#0b2f70] px-4 py-3 text-center font-mono text-lg font-black uppercase tracking-widest text-white placeholder-sky-200/60 focus:border-[#ffe14d] focus:outline-none"
+                    />
+                    <button
+                      disabled={joinCode.trim().length < 4}
+                      onClick={joinPrivate}
+                      className={cn(PLAY_BTN, "w-full py-3 text-lg disabled:opacity-50")}
+                      style={OUTLINE}
+                    >
+                      Join Room
+                    </button>
+                  </>
+                ) : (
+                  <div className="space-y-2.5 text-center">
+                    <div className="rounded-2xl border border-white/30 bg-[#0d3b8a]/70 p-3 text-xs font-semibold text-sky-100">
+                      Sign in with an online account to join friends&apos; private rooms.
+                    </div>
+                    <button
+                      onClick={() => {
+                        setModal("none");
+                        engineRef.current?.startOffline(5, selectedMap);
+                      }}
+                      className={cn(PLAY_BTN, "w-full py-3 text-base")}
+                      style={OUTLINE}
+                    >
+                      Play Local Practice Instead
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* 2. ACTIVE ROOM WAITING LOBBY (Glossy Cartoon Blue)               */}
+      {/* ================================================================ */}
+      {inRoomLobby && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-[#071c4a]/65 p-3 safe-top safe-bottom safe-x">
+          <div className={cn(CARTOON_MODAL, "my-auto max-h-[94dvh] w-full max-w-xl space-y-3 overflow-y-auto p-4 sm:p-5")}>
+            <div className="flex items-center justify-between gap-2 rounded-2xl border-2 border-white/50 bg-[#0d3b8a]/80 px-3.5 py-2">
+              <div>
+                <div className="text-[10px] font-black uppercase tracking-wider text-sky-200">Room Code</div>
+                <div className="font-mono text-xl font-black tracking-widest text-[#ffe14d]" style={OUTLINE}>
+                  {st?.roomCode || "LOCAL"}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {st?.roomCode && (
+                  <button onClick={copyCode} className={cn(BLUE_PILL, "px-3 py-1.5 text-xs")}>
+                    {copied ? "Copied!" : "Copy"}
+                  </button>
+                )}
+                <span className="rounded-full border border-white/60 bg-emerald-500/85 px-2.5 py-1 text-[10px] font-black uppercase text-white">
+                  {st?.mode === "online" ? st.netStatus : "Offline"}
+                </span>
               </div>
             </div>
 
-            <div className="flex max-w-[160px] flex-wrap gap-1 sm:max-w-[220px]">
+            {st?.error && (
+              <div className="rounded-2xl border-2 border-white/60 bg-rose-600/90 px-3 py-2 text-xs font-bold text-white">
+                {st.error}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-black">
+                <span style={OUTLINE}>{isHost ? "Pick Arena Map (Host)" : "Arena Map"}</span>
+                <span className="flex items-center gap-1.5 text-[#ffe14d]" style={OUTLINE}>
+                  <span className="h-2.5 w-2.5 rounded-full ring-1 ring-white/80" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                  {activeMap.name}
+                </span>
+              </div>
+              <MapPickerGrid selected={activeMapId} disabled={!isHost} onSelect={handleLobbyMapPick} />
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-black uppercase tracking-wider text-sky-100" style={OUTLINE}>
+                Drivers ({players.length}/6)
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {players.map((p) => {
+                  const isMe = p.id === st?.myId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={cn(
+                        "flex items-center justify-between rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold",
+                        isMe ? "border-white bg-[#ffe14d] text-[#10234d]" : "border-white/40 bg-[#0d3b8a]/80 text-white",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white/75"
+                          style={{ backgroundColor: swatchHex(p.livery) }}
+                        />
+                        <span className="truncate">{p.bot ? p.name : `@${p.name}`}</span>
+                        {p.bot && <span className="rounded bg-black/25 px-1 text-[9px] font-black">BOT</span>}
+                        {snap?.hostId === p.id && <span className="rounded bg-amber-300 px-1 text-[9px] font-black text-[#10234d]">HOST</span>}
+                      </div>
+                      <span className={cn("font-black", p.ready || p.bot ? (isMe ? "text-emerald-800" : "text-emerald-300") : "opacity-75")}>
+                        {p.ready || p.bot ? "Ready" : "Wait"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {isHost && (
+              <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/40 bg-[#0d3b8a]/70 px-3 py-1.5 text-xs font-bold">
+                <span>Fill empty slots with AI bots</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[#ffe14d]"
+                  checked={snap?.botsEnabled ?? true}
+                  onChange={(e) => engineRef.current?.setBotsEnabled(e.target.checked)}
+                />
+              </label>
+            )}
+
+            <div className="flex gap-2">
+              {isHost ? (
+                <button
+                  onClick={() => engineRef.current?.startMatch()}
+                  className={cn(PLAY_BTN, "flex-1 py-2.5 text-lg")}
+                  style={OUTLINE}
+                >
+                  Start Match
+                </button>
+              ) : (
+                <button
+                  onClick={() => engineRef.current?.setReady(!me?.ready)}
+                  className={cn(me?.ready ? BLUE_PILL : PLAY_BTN, "flex-1 py-2.5 text-base")}
+                  style={OUTLINE}
+                >
+                  {me?.ready ? "✓ Ready" : "Ready Up"}
+                </button>
+              )}
+              <button onClick={() => engineRef.current?.leaveRoom()} className={cn(BLUE_PILL, "px-4 py-2 text-xs")}>
+                Leave
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* 3. IN-MATCH GLOSSY CARTOON BLUE HUD                              */}
+      {/* ================================================================ */}
+      {inMatch && snap && (
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden safe-top safe-bottom safe-x">
+          {/* Top-Left: Rank Pill (1st / 6) + Compact Live Scoreboard */}
+          <div className="absolute left-2 top-2 flex flex-col items-start gap-1.5 sm:left-3.5 sm:top-3">
+            <div className="flex items-center gap-1.5">
+              <div className="rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] px-3 py-1 text-xs font-black shadow-[0_3px_0_rgba(10,33,84,0.7)] sm:px-3.5 sm:text-sm" style={OUTLINE}>
+                {ordinal(myStandingRank)} / {players.length}
+              </div>
+              <span className="hidden items-center gap-1 rounded-full border border-white/70 bg-[#124ea8]/78 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white sm:inline-flex" style={OUTLINE}>
+                <span className="h-2 w-2 rounded-full ring-1 ring-white/70" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                {activeMap.name}
+              </span>
+            </div>
+
+            {/* Compact Live Scoreboard (desktop / larger screens to avoid mobile clutter) */}
+            <div className="hidden w-48 overflow-hidden rounded-2xl border-2 border-white/85 bg-[#1d6fe0]/72 shadow-[0_4px_0_rgba(9,24,62,0.55)] md:block">
+              {standings.slice(0, 6).map((r) => {
+                const isMe = r.id === st?.myId;
+                return (
+                  <div
+                    key={r.id}
+                    className={cn(
+                      "flex items-center justify-between gap-1.5 border-b border-white/20 px-2 py-1 text-[11px] font-black last:border-b-0",
+                      isMe ? "bg-[#ffe14d] text-[#10234d]" : "text-white",
+                    )}
+                    style={isMe ? undefined : OUTLINE}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-black",
+                          isMe ? "bg-[#10234d] text-[#ffe14d]" : "bg-white text-[#154ca3]",
+                        )}
+                      >
+                        {r.rank}
+                      </span>
+                      <span className="truncate">{r.bot ? r.name : r.name}</span>
+                    </div>
+                    <span className="shrink-0 font-mono">{r.kills}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Active Status Timer Pills */}
+            <div className="flex max-w-[175px] flex-wrap gap-1 sm:max-w-[230px]">
               {me && me.invincibleTimer > 0 && (
-                <span className="animate-pulse rounded-full bg-amber-300 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950 shadow-md shadow-amber-400/50 ring-1 ring-white/60">
+                <span className="animate-pulse rounded-full border-2 border-white bg-gradient-to-b from-[#fff06b] to-[#ff9800] px-2.5 py-0.5 font-mono text-[10px] font-black uppercase text-[#10234d] shadow-md">
                   👑 INVINCIBLE {me.invincibleTimer.toFixed(1)}s
                 </span>
               )}
               {me && me.spikesTimer > 0 && (
-                <span className="rounded-full bg-rose-500/95 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow-md shadow-rose-500/40 ring-1 ring-rose-200/50">
+                <span className="rounded-full border-2 border-white bg-gradient-to-b from-[#ff6b8b] to-[#b91c3a] px-2.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow-md" style={OUTLINE}>
                   ⚔️ SPIKY {me.spikesTimer.toFixed(1)}s
                 </span>
               )}
               {me && me.freezeTimer > 0 && (
-                <span className="animate-pulse rounded-full bg-sky-300 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950 shadow-md shadow-sky-400/40 ring-1 ring-white/60">
+                <span className="animate-pulse rounded-full border-2 border-white bg-gradient-to-b from-[#c4f1ff] to-[#38bdf8] px-2.5 py-0.5 font-mono text-[10px] font-black uppercase text-[#0a2154] shadow-md">
                   ❄️ FROZEN {me.freezeTimer.toFixed(1)}s
                 </span>
               )}
               {me && me.oilTimer > 0 && (
-                <span className="rounded-full bg-amber-700/95 px-2 py-0.5 text-[10px] font-black uppercase text-amber-100 ring-1 ring-amber-300/50">
+                <span className="rounded-full border-2 border-white/90 bg-[#3b2d1f] px-2.5 py-0.5 text-[10px] font-black uppercase text-[#ffe14d] shadow-md">
                   🛢️ OIL SLIP!
                 </span>
               )}
               {me && me.turboTimer > 0 && (
-                <span className="rounded-full bg-amber-400/95 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950">
+                <span className="rounded-full border-2 border-white bg-gradient-to-b from-[#ffcf40] to-[#ff5e00] px-2.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow-md" style={OUTLINE}>
                   🔥 TURBO
                 </span>
               )}
               {me && (me.shieldTimer > 0 || me.shieldHits > 0) && (
-                <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
+                <span className="rounded-full border-2 border-white bg-gradient-to-b from-[#69f0ae] to-[#00b050] px-2.5 py-0.5 text-[10px] font-black uppercase text-white shadow-md" style={OUTLINE}>
                   🛡️ SHIELD
                 </span>
               )}
               {me && me.stunTimer > 0 && (
-                <span className="rounded-full bg-fuchsia-500 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                <span className="rounded-full border-2 border-white bg-fuchsia-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white shadow-md" style={OUTLINE}>
                   ⚡ STUNNED
                 </span>
               )}
             </div>
           </div>
 
-          {/* Top-center: Timer + KOs/Deaths + Map badge + RTT */}
-          <div className="absolute left-1/2 top-2 flex -translate-x-1/2 flex-col items-center gap-1 sm:top-3">
-            <div className="flex items-center gap-2 rounded-full bg-slate-950/84 px-3 py-1 font-mono text-xs font-bold ring-1 ring-white/15 sm:gap-2.5 sm:px-4 sm:py-1.5 sm:text-sm">
-              <span className={snap.timeLeft <= 20 ? "text-rose-300" : "text-white"}>
-                {fmtTime(Math.max(0, snap.timeLeft))}
+          {/* Top-Center: Chunky Heart HP Bar + Clock Timer Pill */}
+          <div className="absolute left-1/2 top-2 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-3">
+            {/* Heart HP Bar */}
+            <div className="relative flex items-center">
+              <span
+                className="z-10 -mr-2.5 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-gradient-to-b from-[#ff6b8b] to-[#e11d48] text-sm shadow-[0_3px_0_rgba(10,33,84,0.65)] sm:h-9 sm:w-9 sm:text-base"
+              >
+                ❤
               </span>
-              <span className="text-white/20">|</span>
-              <span className="text-emerald-300">{me?.kills ?? 0} KO</span>
-              <span className="text-rose-300">{me?.deaths ?? 0} D</span>
+              <div className="h-5 w-28 overflow-hidden rounded-full border-[2.5px] border-white bg-[#0d357a]/85 shadow-[0_3px_0_rgba(10,33,84,0.65)] sm:h-6 sm:w-44">
+                <div
+                  className={cn("h-full rounded-full bg-gradient-to-b transition-all duration-100", hpFillClass)}
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              <span
+                className="absolute inset-0 left-5 flex items-center justify-center font-mono text-[11px] font-black text-white sm:text-xs"
+                style={OUTLINE}
+              >
+                {Math.round(me?.hp ?? 0)}
+              </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-200 ring-1 ring-white/12 sm:text-[10px]">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
-                {activeMap.name}
-              </span>
-              {st?.mode === "online" && (
-                <span className={cn("rounded-full bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] font-bold ring-1 ring-white/12 sm:text-[10px]", rttTone)}>
-                  {rttMs > 0 ? `${rttMs} ms` : "… ms"}
-                </span>
+
+            {/* Clock Timer Pill */}
+            <div
+              className={cn(
+                "flex items-center gap-1.5 rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] px-3 py-0.5 font-mono text-xs font-black shadow-[0_3px_0_rgba(10,33,84,0.7)] sm:px-3.5 sm:text-sm",
+                snap.timeLeft <= 20 && "from-[#ff6b6b] to-[#dc2626]",
               )}
+              style={OUTLINE}
+            >
+              <span>⏱</span>
+              <span>{Math.ceil(Math.max(0, snap.timeLeft))}</span>
             </div>
           </div>
 
-          {/* Top-right: Controls + Kill Feed */}
-          <div className="absolute right-2 top-2 flex flex-col items-end gap-1.5 sm:right-4 sm:top-3">
-            <div className="pointer-events-auto flex gap-1">
-              <Btn
-                className="bg-slate-950/82 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
-                onClick={() => engineRef.current?.toggleCam()}
-              >
-                Cam
-              </Btn>
-              <Btn
-                className={cn(
-                  "bg-slate-950/82 px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs",
-                  st?.scoreboardOpen && "bg-cyan-400 text-slate-950",
-                )}
-                onClick={() => engineRef.current?.setScoreboard(!st?.scoreboardOpen)}
-              >
-                Scores
-              </Btn>
-              <Btn
-                tone="danger"
-                className="px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
-                onClick={onExit}
-              >
-                Exit
-              </Btn>
+          {/* Top-Right: FPS/PING + Round Glossy Buttons + Kill Feed */}
+          <div className="absolute right-2 top-2 flex flex-col items-end gap-1.5 sm:right-3.5 sm:top-3">
+            <div className="flex items-center gap-2 font-mono text-[10px] font-black text-white sm:text-[11px]" style={OUTLINE}>
+              <span>FPS: {fps || 60}</span>
+              {st?.mode === "online" && (
+                <span className={rttMs > 140 ? "text-rose-200" : rttMs > 75 ? "text-[#ffe14d]" : "text-emerald-200"}>
+                  PING: {rttMs > 0 ? rttMs : "…"}
+                </span>
+              )}
             </div>
-            <div className="flex flex-col items-end gap-1">
+            <div className="pointer-events-auto flex items-center gap-1">
+              <button
+                onClick={() => engineRef.current?.toggleCam()}
+                className={cn(BLUE_PILL, "flex h-8 w-8 items-center justify-center text-xs sm:h-9 sm:w-9")}
+                title="Switch camera (C)"
+                aria-label="Switch camera"
+              >
+                🎥
+              </button>
+              <button
+                onClick={() => engineRef.current?.setScoreboard(!st?.scoreboardOpen)}
+                className={cn(
+                  BLUE_PILL,
+                  "flex h-8 w-8 items-center justify-center text-xs sm:h-9 sm:w-9",
+                  st?.scoreboardOpen && "from-[#ffe14d] to-[#f59e0b]",
+                )}
+                title="Scoreboard (Tab)"
+                aria-label="Scoreboard"
+              >
+                🏆
+              </button>
+              <button
+                onClick={toggleMute}
+                className={cn(BLUE_PILL, "flex h-8 w-8 items-center justify-center text-xs sm:h-9 sm:w-9")}
+                title={muted ? "Unmute" : "Mute"}
+                aria-label={muted ? "Unmute" : "Mute"}
+              >
+                {muted ? "🔇" : "🔊"}
+              </button>
+              <button
+                onClick={onExit}
+                className={cn(
+                  BLUE_PILL,
+                  "from-[#ff6b8b] to-[#dc2626] px-2.5 py-1 text-[11px] sm:px-3 sm:py-1.5 sm:text-xs",
+                )}
+              >
+                <span style={OUTLINE}>Exit</span>
+              </button>
+            </div>
+
+            {/* Compact Kill Feed */}
+            <div className="hidden flex-col items-end gap-1 sm:flex">
               {(st?.killFeed ?? []).slice(-3).map((kf) => (
                 <div
                   key={kf.id}
-                  className="max-w-[180px] truncate rounded-full bg-slate-950/78 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 ring-1 ring-white/10 sm:max-w-[230px]"
+                  className="max-w-[220px] truncate rounded-full border border-white/75 bg-[#124ea8]/80 px-2.5 py-0.5 text-[10px] font-black text-white shadow"
+                  style={OUTLINE}
                 >
                   {kf.text}
                 </div>
@@ -816,50 +1130,82 @@ export function BattleView({ onExit }: { onExit: () => void }) {
             </div>
           </div>
 
+          {/* Circular Translucent Blue Radar Minimap */}
+          <RadarMinimap
+            engineRef={engineRef}
+            className={cn(
+              "absolute",
+              touchMode
+                ? "right-2.5 top-[72px] h-20 w-20 sm:h-24 sm:w-24"
+                : "bottom-4 right-4 h-32 w-32 sm:h-36 sm:w-36",
+            )}
+          />
+
           {/* Countdown overlay */}
           {phase === "countdown" && (
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="animate-pulse text-7xl font-black tracking-tight text-amber-300 drop-shadow-[0_6px_24px_rgba(0,0,0,0.9)] sm:text-8xl">
+              <div className="animate-pulse text-7xl font-black italic text-[#ffe14d] sm:text-9xl" style={LOGO_SHADOW}>
                 {snap.timeLeft > 0.2 ? Math.ceil(snap.timeLeft) : "GO!"}
               </div>
             </div>
           )}
 
-          {/* Respawn banner */}
-          {phase === "playing" && me && !me.alive && (
-            <div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-2xl bg-slate-950/88 px-5 py-3 text-center ring-1 ring-rose-400/50">
-              <div className="text-sm font-black uppercase tracking-wider text-rose-300">Knocked Out!</div>
-              <div className="mt-0.5 font-mono text-xs text-slate-300">
-                Respawning in {Math.max(0, me.respawnIn).toFixed(1)}s…
+          {/* Smashed Banner (exact Smash Karts center arcade callout) */}
+          {smashed ? (
+            <div className="absolute left-1/2 top-[34%] w-[90vw] max-w-lg -translate-x-1/2 text-center">
+              <div className="text-xl font-black leading-tight text-white sm:text-3xl" style={LOGO_SHADOW}>
+                You were smashed by{" "}
+                <span className="text-[#45d9ff]">{smashed.killer}</span>
+                &apos;s {formatWeapon(smashed.weapon)}
               </div>
+              {me && !me.alive && (
+                <div className="mt-2 inline-block rounded-full border-2 border-white/85 bg-[#124ea8]/85 px-3 py-0.5 font-mono text-xs font-black text-[#ffe14d]" style={OUTLINE}>
+                  Respawning in {Math.max(0, me.respawnIn).toFixed(1)}s…
+                </div>
+              )}
             </div>
+          ) : (
+            phase === "playing" &&
+            me &&
+            !me.alive && (
+              <div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-3xl border-[3px] border-white bg-[#124ea8]/90 px-6 py-3 text-center shadow-xl">
+                <div className="text-lg font-black uppercase text-[#ffe14d]" style={OUTLINE}>
+                  Smashed!
+                </div>
+                <div className="mt-0.5 font-mono text-xs font-bold text-white" style={OUTLINE}>
+                  Respawning in {Math.max(0, me.respawnIn).toFixed(1)}s…
+                </div>
+              </div>
+            )
           )}
 
-          {/* Desktop bottom-center active weapon + control hint */}
+          {/* Desktop Bottom-Center Glossy Weapon Crate Slot */}
           {!touchMode && (
             <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5">
-              <div
-                className={cn(
-                  "flex items-center gap-2.5 rounded-2xl px-4 py-2 ring-1",
-                  itemMeta ? itemMeta.tone : "bg-slate-950/82 text-slate-300 ring-white/15",
-                )}
-              >
-                <span className="text-2xl leading-none">{itemMeta ? itemMeta.icon : "❓"}</span>
-                <div className="leading-tight">
-                  <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider">
-                    <span>{itemMeta ? itemMeta.name : "No Weapon"}</span>
-                    {itemMeta && me && me.ammo >= 1 && (
-                      <span className="rounded bg-black/35 px-1.5 py-px font-mono text-[11px]">
-                        ×{me.ammo}
-                      </span>
-                    )}
+              <div className="relative flex items-center gap-3">
+                <div
+                  className={cn(
+                    "relative flex h-16 w-16 items-center justify-center rounded-2xl border-[3px] border-white bg-gradient-to-b shadow-[0_5px_0_rgba(10,33,84,0.75),0_10px_24px_rgba(0,0,0,0.4)]",
+                    itemMeta ? itemMeta.bg : "from-[#45adff] to-[#1d6fe0] opacity-85",
+                  )}
+                >
+                  <span className="text-3xl leading-none drop-shadow">{itemMeta ? itemMeta.icon : "❓"}</span>
+                  {itemMeta && me && me.ammo >= 1 && (
+                    <span className="absolute -bottom-2 -right-2 rounded-full border-2 border-white bg-[#ff6700] px-2 py-0.5 font-mono text-[11px] font-black text-white shadow">
+                      ×{me.ammo}
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-2xl border-2 border-white/85 bg-[#124ea8]/85 px-3 py-1.5 shadow-[0_3px_0_rgba(10,33,84,0.65)]">
+                  <div className="text-xs font-black uppercase tracking-wider text-white" style={OUTLINE}>
+                    {itemMeta ? itemMeta.name : "No Weapon"}
                   </div>
-                  <div className="text-[10px] opacity-80">
-                    {itemMeta ? "Space / RT to fire" : "Hit a ? crate"}
+                  <div className="text-[10px] font-bold text-sky-100">
+                    {itemMeta ? "Space / RT to Fire" : "Drive into a ? Crate"}
                   </div>
                 </div>
               </div>
-              <div className="rounded-full bg-slate-950/70 px-3 py-0.5 text-[10px] text-slate-400">
+              <div className="rounded-full border border-white/50 bg-[#0d357a]/75 px-3 py-0.5 text-[10px] font-bold text-sky-100">
                 Space / RT Fire · Shift / LT Boost · C Cam · Tab Scores
               </div>
             </div>
@@ -882,7 +1228,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                   axis="y"
                   hintA="▲"
                   hintB="▼"
-                  accentClass="bg-emerald-400/85"
+                  accentClass="bg-gradient-to-b from-[#6ef07a] to-[#1aa832]"
                   onChange={(v) => engineRef.current?.setTouchThrottle(v)}
                 />
               </div>
@@ -913,7 +1259,11 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       e.stopPropagation();
                       engineRef.current?.setTouchBoost(false);
                     }}
-                    className="pointer-events-auto flex h-11 min-w-[66px] touch-none items-center justify-center rounded-full bg-amber-500/30 px-3 text-[11px] font-black uppercase tracking-wider text-amber-200 ring-2 ring-amber-300/60 active:scale-95 active:bg-amber-400 active:text-slate-950"
+                    className={cn(
+                      BLUE_PILL,
+                      "pointer-events-auto flex h-11 min-w-[66px] touch-none items-center justify-center from-[#ffe14d] to-[#f59e0b] px-3 text-[11px] uppercase",
+                    )}
+                    style={OUTLINE}
                   >
                     Boost
                   </button>
@@ -933,14 +1283,17 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       e.stopPropagation();
                       engineRef.current?.setTouchFire(false);
                     }}
-                    className="pointer-events-auto relative flex h-[70px] w-[70px] touch-none flex-col items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-xl shadow-rose-600/45 ring-2 ring-white/40 active:scale-95"
+                    className={cn(
+                      "pointer-events-auto relative flex h-[70px] w-[70px] touch-none flex-col items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-b text-white shadow-[0_5px_0_rgba(120,24,10,0.8),0_10px_22px_rgba(0,0,0,0.45)] active:translate-y-[2px]",
+                      itemMeta ? itemMeta.bg : "from-[#ff7847] to-[#dc2626]",
+                    )}
                   >
                     <span className="text-xl leading-none">{itemMeta ? itemMeta.icon : "🎯"}</span>
-                    <span className="text-[9px] font-black uppercase tracking-wider">
+                    <span className="text-[9px] font-black uppercase tracking-wider" style={OUTLINE}>
                       {itemMeta ? itemMeta.name.split(" ")[0] : "Fire"}
                     </span>
                     {itemMeta && me && me.ammo >= 1 && (
-                      <span className="absolute -right-1 -top-1 rounded-full bg-slate-950 px-1.5 py-px font-mono text-[10px] font-black text-amber-200 ring-1 ring-white/30">
+                      <span className="absolute -right-1 -top-1 rounded-full border-2 border-white bg-[#ff6700] px-1.5 py-px font-mono text-[10px] font-black text-white">
                         ×{me.ammo}
                       </span>
                     )}
@@ -959,8 +1312,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       onPointerUp={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       onPointerCancel={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       className={cn(
-                        "pointer-events-auto flex h-[68px] w-[58px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2",
-                        steerBtn === -1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/70 text-white ring-white/20",
+                        "pointer-events-auto flex h-[66px] w-[56px] touch-none items-center justify-center rounded-2xl border-[3px] border-white text-2xl font-black shadow-[0_4px_0_rgba(10,33,84,0.7)]",
+                        steerBtn === -1 ? "bg-[#ffe14d] text-[#10234d]" : "bg-[#1d6fe0]/85 text-white",
                       )}
                     >
                       ◀
@@ -975,8 +1328,8 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                       onPointerUp={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       onPointerCancel={(e) => { e.stopPropagation(); setBtnSteer(0); }}
                       className={cn(
-                        "pointer-events-auto flex h-[68px] w-[58px] touch-none items-center justify-center rounded-2xl text-2xl font-black ring-2",
-                        steerBtn === 1 ? "bg-cyan-400 text-slate-950 ring-cyan-200" : "bg-slate-950/70 text-white ring-white/20",
+                        "pointer-events-auto flex h-[66px] w-[56px] touch-none items-center justify-center rounded-2xl border-[3px] border-white text-2xl font-black shadow-[0_4px_0_rgba(10,33,84,0.7)]",
+                        steerBtn === 1 ? "bg-[#ffe14d] text-[#10234d]" : "bg-[#1d6fe0]/85 text-white",
                       )}
                     >
                       ▶
@@ -987,7 +1340,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                     axis="x"
                     hintA="◀"
                     hintB="▶"
-                    accentClass="bg-cyan-400/85"
+                    accentClass="bg-gradient-to-b from-[#45d9ff] to-[#1474e0]"
                     onChange={(w) => engineRef.current?.setTouchSteer(-w)}
                   />
                 )}
@@ -995,48 +1348,68 @@ export function BattleView({ onExit }: { onExit: () => void }) {
             </>
           )}
 
-          {/* Scoreboard Overlay */}
+          {/* Tab Scoreboard Overlay */}
           {st?.scoreboardOpen && (
-            <div className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-slate-950/65 p-3">
-              <Panel noBlur className="max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto">
+            <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#071c4a]/60 p-3">
+              <div className={cn(CARTOON_MODAL, "max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto p-4 sm:p-5")}>
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <Label>Live Scoreboard</Label>
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
-                      {activeMap.name}
+                    <h2 className="text-lg font-black uppercase tracking-wide" style={OUTLINE}>
+                      Scoreboard
+                    </h2>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#ffe14d]">
+                      <span className="h-2 w-2 rounded-full ring-1 ring-white/80" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
+                      {activeMap.name} · {fmtTime(Math.max(0, snap.timeLeft))} left
                     </div>
                   </div>
-                  <Btn className="px-2 py-1 text-xs" onClick={() => engineRef.current?.setScoreboard(false)}>
-                    Close
-                  </Btn>
+                  <button
+                    onClick={() => engineRef.current?.setScoreboard(false)}
+                    className={cn(BLUE_PILL, "h-8 w-8 text-xs")}
+                    aria-label="Close scoreboard"
+                  >
+                    ✕
+                  </button>
                 </div>
                 <StandingsTable rows={standings} myId={st.myId} />
-              </Panel>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* End-of-Match Podium */}
+      {/* ================================================================ */}
+      {/* 4. END-OF-MATCH GLOSSY PODIUM                                    */}
+      {/* ================================================================ */}
       {ended && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-950/78 p-3">
-          <Panel noBlur className="my-auto max-h-[92dvh] w-full max-w-md space-y-3 overflow-y-auto text-center shadow-2xl">
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-[#071c4a]/70 p-3">
+          <div className={cn(CARTOON_MODAL, "my-auto max-h-[92dvh] w-full max-w-md space-y-3 overflow-y-auto p-4 text-center sm:p-5")}>
             <div>
-              <Label>Match Finished · {activeMap.name}</Label>
-              <h2 className="mt-0.5 text-2xl font-black sm:text-3xl">
-                {standings[0]?.id === st?.myId ? "🏆 Victory!" : `${standings[0]?.bot ? standings[0]?.name : `@${standings[0]?.name ?? ""}`} Wins!`}
+              <div className="text-[11px] font-black uppercase tracking-widest text-[#ffe14d]" style={OUTLINE}>
+                Match Finished · {activeMap.name}
+              </div>
+              <h2 className="mt-1 text-2xl font-black sm:text-3xl" style={LOGO_SHADOW}>
+                {standings[0]?.id === st?.myId
+                  ? "🏆 VICTORY!"
+                  : `${standings[0]?.bot ? standings[0]?.name : `@${standings[0]?.name ?? ""}`} Wins!`}
               </h2>
             </div>
             <StandingsTable rows={standings} myId={st?.myId ?? ""} />
             <div className="flex flex-wrap gap-2 pt-1">
-              <Btn tone="primary" className="flex-1" onClick={() => engineRef.current?.playAgain()}>
+              <button
+                onClick={() => engineRef.current?.playAgain()}
+                className={cn(PLAY_BTN, "flex-1 py-2.5 text-base")}
+                style={OUTLINE}
+              >
                 Play Again
-              </Btn>
-              <Btn onClick={() => engineRef.current?.leaveRoom()}>Lobby</Btn>
-              <Btn onClick={onExit}>Exit to City</Btn>
+              </button>
+              <button onClick={() => engineRef.current?.leaveRoom()} className={cn(BLUE_PILL, "px-4 py-2 text-xs")}>
+                Lobby
+              </button>
+              <button onClick={onExit} className={cn(BLUE_PILL, "from-[#ff6b8b] to-[#dc2626] px-4 py-2 text-xs")}>
+                Exit to City
+              </button>
             </div>
-          </Panel>
+          </div>
         </div>
       )}
     </main>

@@ -82,9 +82,9 @@ export class AudioSystem {
     if (name === "bump") this.tone(75, 0.22, 0.4, "triangle", 0, -35);
     if (name === "swap") { this.tone(140, 0.9, 0.12, "sawtooth", 0, -60); this.tone(100, 0.1, 0.3, "square", 1.0); }
     if (name === "step") this.tone(1200, 0.05, 0.08);
-    if (name === "fire") { this.tone(680, 0.11, 0.16, "sawtooth", 0, -460); this.tone(240, 0.08, 0.12, "square", 0, -120); }
-    if (name === "mg") { this.tone(920, 0.045, 0.11, "square", 0, -420); this.tone(150, 0.04, 0.08, "triangle", 0, -60); }
-    if (name === "cannon") { this.tone(145, 0.22, 0.28, "triangle", 0, -105); this.tone(320, 0.08, 0.14, "sawtooth", 0, -240); }
+    if (name === "fire") { const j = 1 + (Math.random() - 0.5) * 0.14; this.tone(720 * j, 0.11, 0.16, "sawtooth", 0, -480 * j); this.tone(255 * j, 0.08, 0.12, "square", 0, -130); }
+    if (name === "mg") { const j = 1 + (Math.random() - 0.5) * 0.18; this.tone(960 * j, 0.045, 0.11, "square", 0, -430); this.tone(160 * j, 0.04, 0.08, "triangle", 0, -60); }
+    if (name === "cannon") { const j = 1 + (Math.random() - 0.5) * 0.1; this.tone(155 * j, 0.22, 0.28, "triangle", 0, -110); this.tone(330 * j, 0.08, 0.14, "sawtooth", 0, -240); }
     if (name === "nuke") {
       const c = this.ctx;
       if (c) {
@@ -104,23 +104,24 @@ export class AudioSystem {
     if (name === "invincible") [523, 659, 784, 1046, 1319].forEach((f, i) => this.tone(f, 0.22, 0.13, "triangle", i * 0.055));
     if (name === "fakeloot") { this.tone(320, 0.12, 0.16, "square", 0, 180); this.tone(190, 0.2, 0.14, "sawtooth", 0.08, -110); }
     if (name === "boom") {
+      const j = 1 + (Math.random() - 0.5) * 0.14;
       const c = this.ctx;
       if (c) {
         const t = c.currentTime;
         const s = c.createBufferSource(); s.buffer = this.noise;
         const f = c.createBiquadFilter(); f.type = "lowpass";
-        f.frequency.setValueAtTime(520, t); f.frequency.exponentialRampToValueAtTime(75, t + 0.38);
+        f.frequency.setValueAtTime(560 * j, t); f.frequency.exponentialRampToValueAtTime(75, t + 0.38);
         const g = c.createGain();
         g.gain.setValueAtTime(0.32, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
         s.connect(f); f.connect(g); g.connect(this.master);
         s.start(t); s.stop(t + 0.45);
       }
-      this.tone(110, 0.32, 0.3, "triangle", 0, -75);
+      this.tone(118 * j, 0.32, 0.3, "triangle", 0, -80);
     }
-    if (name === "pickup") { this.tone(660, 0.09, 0.13, "triangle", 0, 180); this.tone(990, 0.12, 0.14, "sine", 0.06, 260); }
+    if (name === "pickup") { const j = 1 + (Math.random() - 0.5) * 0.1; this.tone(700 * j, 0.09, 0.13, "triangle", 0, 200); this.tone(1050 * j, 0.12, 0.14, "sine", 0.055, 290); }
     if (name === "shield") { this.tone(440, 0.22, 0.13, "sine", 0, 320); this.tone(880, 0.25, 0.09, "triangle", 0.04, 180); }
     if (name === "emp") { this.tone(920, 0.34, 0.18, "sawtooth", 0, -790); this.tone(220, 0.3, 0.18, "square", 0.02, -160); }
-    if (name === "ko") { [587, 880, 1175].forEach((f, i) => this.tone(f, 0.22, 0.16, "triangle", i * 0.07)); }
+    if (name === "ko") { [620, 930, 1240].forEach((f, i) => this.tone(f, 0.22, 0.17, "triangle", i * 0.065)); }
     if (name === "boost") { this.tone(190, 0.26, 0.16, "sawtooth", 0, 520); this.tone(380, 0.22, 0.09, "sine", 0.03, 380); }
     if (name === "horn") {
       const c = this.ctx;
