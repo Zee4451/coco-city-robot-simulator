@@ -1,5 +1,5 @@
 import { authClient } from "../engine/leaderboard";
-import type { BattleEvent, BattleSnapshot, KartInput, MapId } from "./shared";
+import type { BattleEvent, BattleSnapshot, KartInput, MapId, RoomConfig } from "./shared";
 
 export type BattleNetStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -213,10 +213,15 @@ export class BattleNet {
     this.send({ type: "setMap", mapId });
   }
 
+  sendSetRoomConfig(config: Partial<RoomConfig>) {
+    this.send({ type: "setRoomConfig", config });
+  }
+
   sendStart() {
     this.send({ type: "start" });
   }
 
+  /** Sends an immediate fire command with zero duplicate suppression so every tap registers. */
   sendFire() {
     this.send({ type: "fire" });
   }

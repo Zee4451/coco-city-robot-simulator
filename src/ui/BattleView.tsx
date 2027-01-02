@@ -8,30 +8,37 @@ import {
 } from "react";
 import { ArenaEngine, type BattleUIState } from "../arena/arenaEngine";
 import {
+  DEFAULT_ROOM_CONFIG,
+  MAP_IDS,
   MAP_LIST,
   getMap,
   type BattleStanding,
+  type GameMode,
   type ItemKind,
   type KartState,
   type MapId,
+  type MatchModifier,
+  type RoomConfig,
+  type RoundFormat,
+  type WeaponFilter,
 } from "../arena/shared";
 import { storeSettings } from "../engine/settings";
 import { useUI } from "../engine/store";
 import { cn } from "../utils/cn";
 import { fmtTime } from "./common";
 
-const ITEM_META: Record<ItemKind, { icon: string; name: string; bg: string }> = {
-  machinegun: { icon: "🔫", name: "Machine Gun", bg: "from-[#ffe14d] to-[#e09b00]" },
-  bullets: { icon: "⚡", name: "Bullets", bg: "from-[#52e3ff] to-[#0094d4]" },
-  rockets: { icon: "🚀", name: "Rockets", bg: "from-[#ff9640] to-[#dc4405]" },
-  cannonballs: { icon: "⚫", name: "Cannonballs", bg: "from-[#7a89a8] to-[#36415c]" },
-  nuke: { icon: "☢️", name: "Nuke", bg: "from-[#c6ff3d] to-[#57a600]" },
-  grenuke: { icon: "💣", name: "Grenuke", bg: "from-[#67f27d] to-[#1a9c36]" },
-  snowball: { icon: "❄️", name: "Snowball", bg: "from-[#b8ecff] to-[#36a8e8]" },
-  mines: { icon: "💥", name: "Mines", bg: "from-[#ff6b8b] to-[#d41e49]" },
-  spikes: { icon: "⚔️", name: "Spikes", bg: "from-[#e2e8f0] to-[#9b2c4e]" },
-  invincible: { icon: "👑", name: "Invincible", bg: "from-[#fff06b] via-[#ffaa19] to-[#ff4d94]" },
-  fakeloot: { icon: "🎁", name: "Fake Loot", bg: "from-[#ff6ec7] to-[#b8175d]" },
+const ITEM_META: Record<ItemKind, { icon: string; name: string; bg: string; auto?: boolean; hint: string }> = {
+  machinegun: { icon: "🔫", name: "Machine Gun", bg: "from-[#ffe14d] to-[#e09b00]", auto: true, hint: "1 tap · auto-fires all 165" },
+  bullets: { icon: "⚡", name: "Bullets", bg: "from-[#52e3ff] to-[#0094d4]", auto: true, hint: "1 tap · auto-fires all 27" },
+  rockets: { icon: "🚀", name: "Rockets", bg: "from-[#ff9640] to-[#dc4405]", hint: "Hold or tap · 50 direct" },
+  cannonballs: { icon: "⚫", name: "Cannonballs", bg: "from-[#7a89a8] to-[#36415c]", hint: "Hold or tap · 4× lob" },
+  nuke: { icon: "☢️", name: "Nuke", bg: "from-[#c6ff3d] to-[#57a600]", hint: "100 direct · 11m blast" },
+  grenuke: { icon: "💣", name: "Grenuke", bg: "from-[#67f27d] to-[#1a9c36]", hint: "Bouncing lob · 1.4s fuse" },
+  snowball: { icon: "❄️", name: "Snowball", bg: "from-[#b8ecff] to-[#36a8e8]", auto: true, hint: "1 tap · 3× freeze burst" },
+  mines: { icon: "💥", name: "Mines", bg: "from-[#ff6b8b] to-[#d41e49]", auto: true, hint: "1 tap · drops all 3 mines" },
+  spikes: { icon: "⚔️", name: "Spikes", bg: "from-[#e2e8f0] to-[#9b2c4e]", hint: "6s +25% · contact KO" },
+  invincible: { icon: "👑", name: "Invincible", bg: "from-[#fff06b] via-[#ffaa19] to-[#ff4d94]", hint: "5s immune · contact KO" },
+  fakeloot: { icon: "🎁", name: "Fake Loot", bg: "from-[#ff6ec7] to-[#b8175d]", hint: "Hold or tap · 100 direct" },
 };
 
 const WEAPON_LABELS: Record<string, string> = {
@@ -117,10 +124,122 @@ type ExtendedUIState = BattleUIState & {
 
 type ExtendedEngine = ArenaEngine & {
   setMap?: (id: MapId) => void;
+  setRoomConfig?: (cfg: Partial<RoomConfig>) => void;
   drawMinimap?: (canvas: HTMLCanvasElement | null) => void;
+  startPrivateRoom?: (config: Partial<RoomConfig>, mapId?: MapId, roomCode?: string) => void;
   startOffline: (botsCount?: number, mapId?: MapId) => void;
   startOnline: (opts: { room: string; quick?: boolean; botsEnabled?: boolean; mapId?: MapId }) => boolean;
 };
+
+const MODE_LABELS: Record<GameMode, string> = {
+  ffa: "Free For All",
+  showdown: "Showdown",
+  tdm: "Team Deathmatch",
+};
+const MODE_LIST: readonly GameMode[] = ["ffa", "showdown", "tdm"];
+const FORMAT_LIST: readonly RoundFormat[] = ["timer", "score"];
+const TIMER_OPTS: readonly number[] = [60, 120, 180, 300];
+const SCORE_OPTS: readonly number[] = [10, 15, 20, 30];
+const MAXP_OPTS: readonly number[] = [2, 4, 6];
+const WEAPON_OPTS: readonly { id: WeaponFilter; label: string; icon: string }[] = [
+  { id: "all", label: "All", icon: "🎁" },
+  { id: "machinegun", label: "Minigun", icon: "🔫" },
+  { id: "rockets", label: "Rockets", icon: "🚀" },
+  { id: "mines", label: "Mines", icon: "💥" },
+  { id: "cannonballs", label: "Cannon", icon: "⚫" },
+  { id: "nuke", label: "Nuke", icon: "☢️" },
+];
+const MOD_OPTS: readonly { id: MatchModifier; label: string }[] = [
+  { id: "none", label: "None" },
+  { id: "fast", label: "Turbo Speed" },
+  { id: "one_hit", label: "One-Hit KO" },
+];
+
+function cycleVal<T>(list: readonly T[], cur: T, dir: -1 | 1): T {
+  const idx = list.indexOf(cur);
+  const next = ((idx < 0 ? 0 : idx) + dir + list.length) % list.length;
+  return list[next];
+}
+
+function SettingRow({
+  label,
+  info,
+  icon,
+  value,
+  onPrev,
+  onNext,
+}: {
+  label: string;
+  info?: boolean;
+  icon?: string;
+  value: string;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1.5 text-sm font-black text-white sm:text-base" style={OUTLINE}>
+        <span>{label}</span>
+        {info && (
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-black text-[#1559c2]">
+            i
+          </span>
+        )}
+      </div>
+      <div className="flex h-10 w-[185px] items-center justify-between rounded-xl border-2 border-white/95 bg-white px-2 text-[#1256b8] shadow-[0_3px_0_rgba(9,32,84,0.45)] sm:w-[220px]">
+        <button
+          type="button"
+          onClick={onPrev}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-lg font-black text-[#1e78e8] transition hover:bg-sky-100 active:scale-90"
+          aria-label={`Previous ${label}`}
+        >
+          ◀
+        </button>
+        <div className="flex min-w-0 items-center gap-1.5 truncate text-xs font-black sm:text-sm">
+          {icon && <span className="text-base leading-none">{icon}</span>}
+          <span className="truncate">{value}</span>
+        </div>
+        <button
+          type="button"
+          onClick={onNext}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-lg font-black text-[#1e78e8] transition hover:bg-sky-100 active:scale-90"
+          aria-label={`Next ${label}`}
+        >
+          ▶
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SmashCheck({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className="flex items-center gap-2 text-sm font-black text-white sm:text-base"
+      style={OUTLINE}
+    >
+      <span>{label}</span>
+      <span
+        className={cn(
+          "flex h-8 w-8 items-center justify-center rounded-lg border-2 border-white bg-white text-lg font-black shadow-[0_3px_0_rgba(9,32,84,0.45)] transition",
+          checked ? "text-[#1e78e8]" : "text-transparent",
+        )}
+      >
+        ✓
+      </span>
+    </button>
+  );
+}
 
 function RadarMinimap({
   engineRef,
@@ -453,6 +572,9 @@ export function BattleView({ onExit }: { onExit: () => void }) {
   const [selectedMap, setSelectedMap] = useState<MapId>("standard");
   const [joinCode, setJoinCode] = useState("");
   const [privateBots, setPrivateBots] = useState(true);
+  const [privateCfg, setPrivateCfg] = useState<RoomConfig>({ ...DEFAULT_ROOM_CONFIG, mode: "showdown", roundFormat: "score", scoreTarget: 20 });
+  const [arenaChoice, setArenaChoice] = useState<MapId | "random">("random");
+  const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [steerBtn, setSteerBtn] = useState<-1 | 0 | 1>(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -557,9 +679,13 @@ export function BattleView({ onExit }: { onExit: () => void }) {
     const e = engineRef.current;
     if (!e) return;
     setModal("none");
-    const code = makeRoomCode();
-    if (onlineReady) e.startOnline({ room: code, quick: false, botsEnabled: privateBots, mapId: selectedMap });
-    else e.startOffline(privateBots ? 5 : 1, selectedMap);
+    setShareOpen(false);
+    const chosenMap: MapId = arenaChoice === "random" ? MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)] : arenaChoice;
+    setSelectedMap(chosenMap);
+    const code = makeRoomCode().toLowerCase() + Math.floor(10 + Math.random() * 89);
+    if (onlineReady) e.startOnline({ room: code.toUpperCase(), quick: false, botsEnabled: privateCfg.bots, mapId: chosenMap });
+    else if (e.startPrivateRoom) e.startPrivateRoom(privateCfg, chosenMap, code);
+    else e.startOffline(privateCfg.bots ? Math.max(1, privateCfg.maxPlayers - 1) : 1, chosenMap);
   };
 
   const joinPrivate = () => {
@@ -579,9 +705,12 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
   const copyCode = () => {
     if (!st?.roomCode) return;
-    void navigator.clipboard?.writeText(st.roomCode).catch(() => {});
+    const shareText = `${window.location.origin}${window.location.pathname}?room=${st.roomCode}`;
+    void navigator.clipboard?.writeText(shareText).catch(() => {
+      void navigator.clipboard?.writeText(st.roomCode).catch(() => {});
+    });
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   const hpPct = me ? Math.max(0, Math.min(100, (me.hp / Math.max(1, me.maxHp)) * 100)) : 100;
@@ -592,6 +721,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
         ? "from-[#ffe14d] to-[#f59e0b]"
         : "from-[#7de2ff] to-[#1ea7ff]";
   const itemMeta = me?.item ? ITEM_META[me.item] : null;
+  const isAutoFiring = !!(me && me.item && me.autoFireItem === me.item && me.ammo > 0);
   const scale = Math.max(0.8, Math.min(1.3, settings.touchScale ?? 1));
   const opacity = Math.max(0.3, Math.min(1, settings.touchOpacity ?? 0.85));
 
@@ -707,22 +837,26 @@ export function BattleView({ onExit }: { onExit: () => void }) {
           onClick={() => setModal("none")}
         >
           <div
-            className={cn(CARTOON_MODAL, "my-auto max-h-[92dvh] w-full space-y-3 overflow-y-auto p-4 sm:p-5", modal === "maps" || modal === "create" ? "max-w-[700px]" : "max-w-xl")}
+            className={cn(
+              CARTOON_MODAL,
+              "relative my-auto max-h-[94dvh] w-full space-y-3 overflow-y-auto p-4 sm:p-5",
+              modal === "maps" ? "max-w-[700px]" : modal === "create" ? "max-w-[500px] border-[4px] bg-gradient-to-b from-[#0b6fe0] to-[#0854bd]" : "max-w-xl",
+            )}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xl font-black uppercase tracking-wide text-white" style={OUTLINE}>
+            <div className={cn("flex items-center gap-2", modal === "create" ? "justify-center" : "justify-between")}>
+              <h2 className="text-xl font-black tracking-wide text-white sm:text-2xl" style={OUTLINE}>
                 {modal === "maps"
                   ? "Select Arena Map"
                   : modal === "toppers"
                     ? "Battle Toppers"
                     : modal === "create"
-                      ? "Create Private Room"
+                      ? "Create Private Game"
                       : "Join Room"}
               </h2>
               <button
                 onClick={() => setModal("none")}
-                className={cn(BLUE_PILL, "h-8 w-8 text-xs")}
+                className={cn(BLUE_PILL, modal === "create" && "absolute right-3 top-3", "flex h-9 w-9 items-center justify-center text-sm")}
                 aria-label="Close"
               >
                 ✕
@@ -758,23 +892,116 @@ export function BattleView({ onExit }: { onExit: () => void }) {
 
             {modal === "create" && (
               <div className="space-y-3">
-                <MapPickerGrid selected={selectedMap} onSelect={setSelectedMap} />
-                <label className="flex cursor-pointer items-center justify-between rounded-2xl border-2 border-white/40 bg-[#0d3b8a]/70 px-3.5 py-2.5 text-xs font-bold">
-                  <span>Fill empty slots with AI bots</span>
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-[#ffe14d]"
-                    checked={privateBots}
-                    onChange={(e) => setPrivateBots(e.target.checked)}
+                <div className="-mt-2 text-center text-xs font-bold text-white/95" style={OUTLINE}>
+                  Private games do <span className="underline">NOT</span> award XP
+                </div>
+
+                <div className="space-y-2.5">
+                  <SettingRow
+                    label="Mode"
+                    info
+                    value={MODE_LABELS[privateCfg.mode]}
+                    onPrev={() => setPrivateCfg((c) => ({ ...c, mode: cycleVal(MODE_LIST, c.mode, -1) }))}
+                    onNext={() => setPrivateCfg((c) => ({ ...c, mode: cycleVal(MODE_LIST, c.mode, 1) }))}
                   />
-                </label>
-                <button
-                  onClick={createPrivate}
-                  className={cn(PLAY_BTN, "w-full py-3 text-lg")}
-                  style={OUTLINE}
-                >
-                  Create &amp; Enter Room
-                </button>
+                  <SettingRow
+                    label="Round Format"
+                    value={privateCfg.roundFormat === "score" ? "Score Target" : "Timer"}
+                    onPrev={() => setPrivateCfg((c) => ({ ...c, roundFormat: cycleVal(FORMAT_LIST, c.roundFormat, -1) }))}
+                    onNext={() => setPrivateCfg((c) => ({ ...c, roundFormat: cycleVal(FORMAT_LIST, c.roundFormat, 1) }))}
+                  />
+                  {privateCfg.roundFormat === "timer" ? (
+                    <SettingRow
+                      label="Round Timer"
+                      value={`${Math.round(privateCfg.roundTimerSec / 60)} Min`}
+                      onPrev={() => setPrivateCfg((c) => ({ ...c, roundTimerSec: cycleVal(TIMER_OPTS, c.roundTimerSec, -1) }))}
+                      onNext={() => setPrivateCfg((c) => ({ ...c, roundTimerSec: cycleVal(TIMER_OPTS, c.roundTimerSec, 1) }))}
+                    />
+                  ) : (
+                    <SettingRow
+                      label="Score Target"
+                      value={`${privateCfg.scoreTarget} KOs`}
+                      onPrev={() => setPrivateCfg((c) => ({ ...c, scoreTarget: cycleVal(SCORE_OPTS, c.scoreTarget, -1) }))}
+                      onNext={() => setPrivateCfg((c) => ({ ...c, scoreTarget: cycleVal(SCORE_OPTS, c.scoreTarget, 1) }))}
+                    />
+                  )}
+                  <SettingRow
+                    label="Max Players"
+                    value={String(privateCfg.maxPlayers)}
+                    onPrev={() => setPrivateCfg((c) => ({ ...c, maxPlayers: cycleVal(MAXP_OPTS, c.maxPlayers, -1) }))}
+                    onNext={() => setPrivateCfg((c) => ({ ...c, maxPlayers: cycleVal(MAXP_OPTS, c.maxPlayers, 1) }))}
+                  />
+                  <SettingRow
+                    label="Weapons"
+                    icon={WEAPON_OPTS.find((w) => w.id === privateCfg.weapons)?.icon}
+                    value={WEAPON_OPTS.find((w) => w.id === privateCfg.weapons)?.label ?? "All"}
+                    onPrev={() => {
+                      const ids = WEAPON_OPTS.map((w) => w.id);
+                      setPrivateCfg((c) => ({ ...c, weapons: cycleVal(ids, c.weapons, -1) }));
+                    }}
+                    onNext={() => {
+                      const ids = WEAPON_OPTS.map((w) => w.id);
+                      setPrivateCfg((c) => ({ ...c, weapons: cycleVal(ids, c.weapons, 1) }));
+                    }}
+                  />
+                  <SettingRow
+                    label="Arena"
+                    icon={arenaChoice === "random" ? "❓" : "🏁"}
+                    value={arenaChoice === "random" ? "Random" : getMap(arenaChoice).name}
+                    onPrev={() => {
+                      const opts: (MapId | "random")[] = ["random", ...MAP_IDS];
+                      setArenaChoice((cur) => cycleVal(opts, cur, -1));
+                    }}
+                    onNext={() => {
+                      const opts: (MapId | "random")[] = ["random", ...MAP_IDS];
+                      setArenaChoice((cur) => cycleVal(opts, cur, 1));
+                    }}
+                  />
+                  <SettingRow
+                    label="Modifiers"
+                    icon="⚙️"
+                    value={MOD_OPTS.find((m) => m.id === privateCfg.modifiers)?.label ?? "None"}
+                    onPrev={() => {
+                      const ids = MOD_OPTS.map((m) => m.id);
+                      setPrivateCfg((c) => ({ ...c, modifiers: cycleVal(ids, c.modifiers, -1) }));
+                    }}
+                    onNext={() => {
+                      const ids = MOD_OPTS.map((m) => m.id);
+                      setPrivateCfg((c) => ({ ...c, modifiers: cycleVal(ids, c.modifiers, 1) }));
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-4 pt-1 sm:gap-6">
+                  <SmashCheck
+                    label="Teams"
+                    checked={privateCfg.teams}
+                    onChange={(v) => setPrivateCfg((c) => ({ ...c, teams: v }))}
+                  />
+                  <SmashCheck
+                    label="Bots"
+                    checked={privateCfg.bots}
+                    onChange={(v) => {
+                      setPrivateCfg((c) => ({ ...c, bots: v }));
+                      setPrivateBots(v);
+                    }}
+                  />
+                  <SmashCheck
+                    label="Spectate"
+                    checked={privateCfg.spectate}
+                    onChange={(v) => setPrivateCfg((c) => ({ ...c, spectate: v }))}
+                  />
+                </div>
+
+                <div className="flex justify-center pt-1">
+                  <button
+                    onClick={createPrivate}
+                    className={cn(PLAY_BTN, "min-w-[170px] rounded-full px-8 py-2.5 text-xl")}
+                    style={OUTLINE}
+                  >
+                    Play
+                  </button>
+                </div>
               </div>
             )}
 
@@ -831,115 +1058,241 @@ export function BattleView({ onExit }: { onExit: () => void }) {
       )}
 
       {/* ================================================================ */}
-      {/* 2. ACTIVE ROOM WAITING LOBBY (Glossy Cartoon Blue)               */}
+      {/* 2. LIVE ARENA WAITING ROOM OVERLAY (Screenshots #9 & #10!)       */}
       {/* ================================================================ */}
       {inRoomLobby && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-[#071c4a]/65 p-3 safe-top safe-bottom safe-x">
-          <div className={cn(CARTOON_MODAL, "my-auto max-h-[94dvh] w-full max-w-xl space-y-3 overflow-y-auto p-4 sm:p-5")}>
-            <div className="flex items-center justify-between gap-2 rounded-2xl border-2 border-white/50 bg-[#0d3b8a]/80 px-3.5 py-2">
-              <div>
-                <div className="text-[10px] font-black uppercase tracking-wider text-sky-200">Room Code</div>
-                <div className="font-mono text-xl font-black tracking-widest text-[#ffe14d]" style={OUTLINE}>
-                  {st?.roomCode || "LOCAL"}
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 safe-top safe-bottom safe-x sm:p-4">
+          {/* Top-Center Room Summary Pill + Top-Right Share/Leave Buttons */}
+          <div className="relative flex w-full items-start justify-center">
+            <div className="flex items-center gap-4 rounded-2xl border-2 border-white/80 bg-[#0c3f7a]/88 px-5 py-2.5 shadow-[0_6px_18px_rgba(0,0,0,0.35)]">
+              <div className="text-base font-black text-white sm:text-xl" style={OUTLINE}>
+                {activeMap.name} - {MODE_LABELS[snap?.roomConfig?.mode ?? privateCfg.mode]}
+              </div>
+              <div className="text-right text-[11px] font-black leading-tight text-[#ffe14d] sm:text-xs" style={OUTLINE}>
+                <div>{(snap?.roomConfig?.roundFormat ?? privateCfg.roundFormat) === "score" ? "Score Target" : "Round Timer"}</div>
+                <div>
+                  {(snap?.roomConfig?.roundFormat ?? privateCfg.roundFormat) === "score"
+                    ? `Target ${snap?.roomConfig?.scoreTarget ?? privateCfg.scoreTarget}`
+                    : `${Math.round((snap?.roomConfig?.roundTimerSec ?? privateCfg.roundTimerSec) / 60)} Min`}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                {st?.roomCode && (
-                  <button onClick={copyCode} className={cn(BLUE_PILL, "px-3 py-1.5 text-xs")}>
-                    {copied ? "Copied!" : "Copy"}
-                  </button>
-                )}
-                <span className="rounded-full border border-white/60 bg-emerald-500/85 px-2.5 py-1 text-[10px] font-black uppercase text-white">
-                  {st?.mode === "online" ? st.netStatus : "Offline"}
-                </span>
-              </div>
             </div>
 
-            {st?.error && (
-              <div className="rounded-2xl border-2 border-white/60 bg-rose-600/90 px-3 py-2 text-xs font-bold text-white">
-                {st.error}
-              </div>
-            )}
+            <div className="pointer-events-auto absolute right-0 top-0 flex items-center gap-1.5">
+              <button
+                onClick={() => setShareOpen(true)}
+                className={cn(BLUE_PILL, "flex h-10 w-10 items-center justify-center text-base")}
+                title="Share Room Name"
+                aria-label="Share Room Name"
+              >
+                👤+
+              </button>
+              <button
+                onClick={() => {
+                  setShareOpen(false);
+                  engineRef.current?.leaveRoom();
+                }}
+                className={cn(BLUE_PILL, "flex h-10 w-10 items-center justify-center text-base")}
+                title="Leave Room"
+                aria-label="Leave Room"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-black">
-                <span style={OUTLINE}>{isHost ? "Pick Arena Map (Host)" : "Arena Map"}</span>
-                <span className="flex items-center gap-1.5 text-[#ffe14d]" style={OUTLINE}>
-                  <span className="h-2.5 w-2.5 rounded-full ring-1 ring-white/80" style={{ backgroundColor: swatchHex(activeMap.accent) }} />
-                  {activeMap.name}
+          {/* Center Translucent Tabbed Players Panel (Screenshot #9!) */}
+          <div className="pointer-events-auto mx-auto my-auto w-full max-w-2xl">
+            <div className="flex items-end gap-1 pl-2">
+              <div className="relative rounded-t-xl border-2 border-b-0 border-white/85 bg-[#0e5eb5]/92 px-6 py-1.5 text-sm font-black text-white" style={OUTLINE}>
+                Players
+                <span className="absolute -right-2 -top-2 flex h-5 min-w-[20px] items-center justify-center rounded-full border border-white bg-[#1d78e8] px-1 text-[10px] font-black text-white">
+                  {players.length}
                 </span>
               </div>
-              <MapPickerGrid selected={activeMapId} disabled={!isHost} onSelect={handleLobbyMapPick} />
+              {isHost && (
+                <button
+                  onClick={() => {
+                    const nextIdx = (MAP_IDS.indexOf(activeMapId) + 1) % MAP_IDS.length;
+                    handleLobbyMapPick(MAP_IDS[nextIdx]);
+                  }}
+                  className="mb-1 ml-2 rounded-full border border-white/75 bg-[#0c3f7a]/85 px-3 py-0.5 text-[11px] font-bold text-sky-100 hover:bg-[#1758a3]"
+                >
+                  Change Map ↻
+                </button>
+              )}
             </div>
 
-            <div className="space-y-1">
-              <div className="text-[11px] font-black uppercase tracking-wider text-sky-100" style={OUTLINE}>
-                Drivers ({players.length}/6)
-              </div>
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {players.map((p) => {
+            {/* Room Config Sync Bar (host edits call setRoomConfig; non-hosts see synced values) */}
+            {(() => {
+              const rc = snap?.roomConfig ?? privateCfg;
+              const patchCfg = (patch: Partial<RoomConfig>) => {
+                setPrivateCfg((prev) => ({ ...prev, ...patch }));
+                engineRef.current?.setRoomConfig?.(patch);
+              };
+              return (
+                <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/35 bg-[#0c3f7a]/78 px-2.5 py-1.5 text-[11px] font-bold text-white">
+                  {isHost ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          const next = MODE_LIST[(MODE_LIST.indexOf(rc.mode) + 1) % MODE_LIST.length];
+                          patchCfg({ mode: next });
+                        }}
+                        className="rounded-full border border-white/60 bg-[#1868cc] px-2.5 py-0.5 hover:bg-[#227ae8]"
+                      >
+                        Mode: {MODE_LABELS[rc.mode]}
+                      </button>
+                      <button
+                        onClick={() =>
+                          patchCfg({ roundFormat: rc.roundFormat === "score" ? "timer" : "score" })
+                        }
+                        className="rounded-full border border-white/60 bg-[#1868cc] px-2.5 py-0.5 hover:bg-[#227ae8]"
+                      >
+                        {rc.roundFormat === "score" ? `Target: ${rc.scoreTarget}` : `Timer: ${Math.round(rc.roundTimerSec / 60)}m`}
+                      </button>
+                      <button
+                        onClick={() =>
+                          patchCfg(
+                            rc.roundFormat === "score"
+                              ? { scoreTarget: rc.scoreTarget >= 40 ? 10 : rc.scoreTarget + 5 }
+                              : { roundTimerSec: rc.roundTimerSec >= 300 ? 120 : rc.roundTimerSec + 60 },
+                          )
+                        }
+                        className="rounded-full border border-white/60 bg-[#0e51a6] px-2.5 py-0.5 hover:bg-[#1965c4]"
+                      >
+                        +
+                      </button>
+                      <button
+                        onClick={() => {
+                          const nextBots = !(snap?.botsEnabled ?? privateBots);
+                          setPrivateBots(nextBots);
+                          engineRef.current?.setBotsEnabled(nextBots);
+                        }}
+                        className={cn(
+                          "rounded-full border px-2.5 py-0.5",
+                          (snap?.botsEnabled ?? privateBots)
+                            ? "border-emerald-200 bg-emerald-600/85"
+                            : "border-white/40 bg-slate-700/70",
+                        )}
+                      >
+                        Bots {(snap?.botsEnabled ?? privateBots) ? "ON" : "OFF"}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="rounded-full border border-white/35 bg-[#0a2f66] px-2.5 py-0.5">
+                        {MODE_LABELS[rc.mode]}
+                      </span>
+                      <span className="rounded-full border border-white/35 bg-[#0a2f66] px-2.5 py-0.5">
+                        {rc.roundFormat === "score" ? `Target ${rc.scoreTarget}` : `${Math.round(rc.roundTimerSec / 60)} Min`}
+                      </span>
+                      <span className="rounded-full border border-white/35 bg-[#0a2f66] px-2.5 py-0.5">
+                        Bots {(snap?.botsEnabled ?? privateBots) ? "ON" : "OFF"}
+                      </span>
+                      {rc.modifiers !== "none" && (
+                        <span className="rounded-full border border-amber-200/70 bg-amber-500/80 px-2.5 py-0.5 text-[#10234d]">
+                          {rc.modifiers.replace("_", " ")}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="rounded-2xl border-2 border-white/85 bg-[#0c4a94]/72 p-3 shadow-[0_12px_32px_rgba(0,0,0,0.42)]">
+              <div className="space-y-1.5">
+                {Array.from({ length: Math.max(players.length, snap?.roomConfig?.maxPlayers ?? 6) }).map((_, idx) => {
+                  const p = players[idx];
+                  if (!p) {
+                    return (
+                      <div key={`empty-${idx}`} className="h-8 rounded-lg border border-white/10 bg-[#072a5c]/45" />
+                    );
+                  }
                   const isMe = p.id === st?.myId;
                   return (
                     <div
                       key={p.id}
                       className={cn(
-                        "flex items-center justify-between rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold",
-                        isMe ? "border-white bg-[#ffe14d] text-[#10234d]" : "border-white/40 bg-[#0d3b8a]/80 text-white",
+                        "flex h-9 items-center justify-between rounded-lg border px-3 text-sm font-black",
+                        isMe
+                          ? "border-[#fff2b2] bg-gradient-to-b from-[#ffab2e] to-[#f08300] text-white shadow"
+                          : "border-white/25 bg-[#0d3b7d]/80 text-white",
                       )}
+                      style={OUTLINE}
                     >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white/75"
-                          style={{ backgroundColor: swatchHex(p.livery) }}
-                        />
-                        <span className="truncate">{p.bot ? p.name : `@${p.name}`}</span>
-                        {p.bot && <span className="rounded bg-black/25 px-1 text-[9px] font-black">BOT</span>}
-                        {snap?.hostId === p.id && <span className="rounded bg-amber-300 px-1 text-[9px] font-black text-[#10234d]">HOST</span>}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white bg-[#2388ff] text-[10px] font-black">
+                          {idx + 1}
+                        </span>
+                        <span className="truncate">{p.bot ? p.name : p.name}</span>
+                        {p.bot && <span className="rounded bg-black/30 px-1.5 text-[9px] font-black">BOT</span>}
                       </div>
-                      <span className={cn("font-black", p.ready || p.bot ? (isMe ? "text-emerald-800" : "text-emerald-300") : "opacity-75")}>
-                        {p.ready || p.bot ? "Ready" : "Wait"}
+                      <span className="text-xs font-extrabold opacity-90">
+                        {p.ready || p.bot ? "Ready" : "Waiting"}
                       </span>
                     </div>
                   );
                 })}
               </div>
             </div>
-
-            {isHost && (
-              <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/40 bg-[#0d3b8a]/70 px-3 py-1.5 text-xs font-bold">
-                <span>Fill empty slots with AI bots</span>
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-[#ffe14d]"
-                  checked={snap?.botsEnabled ?? true}
-                  onChange={(e) => engineRef.current?.setBotsEnabled(e.target.checked)}
-                />
-              </label>
-            )}
-
-            <div className="flex gap-2">
-              {isHost ? (
-                <button
-                  onClick={() => engineRef.current?.startMatch()}
-                  className={cn(PLAY_BTN, "flex-1 py-2.5 text-lg")}
-                  style={OUTLINE}
-                >
-                  Start Match
-                </button>
-              ) : (
-                <button
-                  onClick={() => engineRef.current?.setReady(!me?.ready)}
-                  className={cn(me?.ready ? BLUE_PILL : PLAY_BTN, "flex-1 py-2.5 text-base")}
-                  style={OUTLINE}
-                >
-                  {me?.ready ? "✓ Ready" : "Ready Up"}
-                </button>
-              )}
-              <button onClick={() => engineRef.current?.leaveRoom()} className={cn(BLUE_PILL, "px-4 py-2 text-xs")}>
-                Leave
-              </button>
-            </div>
           </div>
+
+          {/* Bottom Centered "Press Space to start round" Prompt (clickable for touch!) */}
+          <div className="pointer-events-auto flex justify-center pb-1">
+            {isHost ? (
+              <button
+                onClick={() => engineRef.current?.startMatch()}
+                className="text-2xl font-black tracking-wide text-white transition hover:scale-105 sm:text-3xl"
+                style={LOGO_SHADOW}
+              >
+                Press Space to start round
+              </button>
+            ) : (
+              <button
+                onClick={() => engineRef.current?.setReady(!me?.ready)}
+                className={cn(me?.ready ? BLUE_PILL : PLAY_BTN, "px-8 py-2.5 text-lg")}
+                style={OUTLINE}
+              >
+                {me?.ready ? "✓ Ready — Waiting for Host" : "Ready Up"}
+              </button>
+            )}
+          </div>
+
+          {/* Share Room Name Popup (Screenshot #10!) */}
+          {shareOpen && (
+            <div
+              className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#06183a]/45 p-3"
+              onClick={() => setShareOpen(false)}
+            >
+              <div
+                className="relative flex w-full max-w-md flex-col items-center gap-4 rounded-3xl border-[3px] border-white bg-[#0a63d6] px-6 py-7 text-center shadow-[0_14px_40px_rgba(0,0,0,0.5)]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  onClick={() => setShareOpen(false)}
+                  className={cn(BLUE_PILL, "absolute right-3 top-3 flex h-9 w-9 items-center justify-center text-sm")}
+                  aria-label="Close"
+                >
+                  ✕
+                </button>
+                <div className="text-2xl font-black text-white sm:text-3xl" style={OUTLINE}>
+                  Share Room Name
+                </div>
+                <div className="font-mono text-xl font-black tracking-wide text-white sm:text-2xl" style={OUTLINE}>
+                  Name: {st?.roomCode || "LOCAL"}
+                </div>
+                <button
+                  onClick={copyCode}
+                  className={cn(BLUE_PILL, "rounded-2xl border-2 px-7 py-2.5 text-base")}
+                  style={OUTLINE}
+                >
+                  {copied ? "Copied!" : "Copy Link"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1053,17 +1406,27 @@ export function BattleView({ onExit }: { onExit: () => void }) {
               </span>
             </div>
 
-            {/* Clock Timer Pill */}
-            <div
-              className={cn(
-                "flex items-center gap-1.5 rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] px-3 py-0.5 font-mono text-xs font-black shadow-[0_3px_0_rgba(10,33,84,0.7)] sm:px-3.5 sm:text-sm",
-                snap.timeLeft <= 20 && "from-[#ff6b6b] to-[#dc2626]",
-              )}
-              style={OUTLINE}
-            >
-              <span>⏱</span>
-              <span>{Math.ceil(Math.max(0, snap.timeLeft))}</span>
-            </div>
+            {/* Clock Timer Pill OR Score Target Medal Badge (Screenshots #1-#8!) */}
+            {snap.roomConfig?.roundFormat === "score" ? (
+              <div
+                className="flex items-center gap-1.5 rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] px-3 py-0.5 font-mono text-xs font-black shadow-[0_3px_0_rgba(10,33,84,0.7)] sm:px-3.5 sm:text-sm"
+                style={OUTLINE}
+              >
+                <span>🏅</span>
+                <span>{me?.kills ?? 0} / {snap.roomConfig.scoreTarget}</span>
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full border-2 border-white/95 bg-gradient-to-b from-[#45adff] to-[#1d6fe0] px-3 py-0.5 font-mono text-xs font-black shadow-[0_3px_0_rgba(10,33,84,0.7)] sm:px-3.5 sm:text-sm",
+                  snap.timeLeft <= 20 && "from-[#ff6b6b] to-[#dc2626]",
+                )}
+                style={OUTLINE}
+              >
+                <span>⏱</span>
+                <span>{Math.ceil(Math.max(0, snap.timeLeft))}</span>
+              </div>
+            )}
           </div>
 
           {/* Top-Right: FPS/PING + Round Glossy Buttons + Kill Feed */}
@@ -1136,7 +1499,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
             className={cn(
               "absolute",
               touchMode
-                ? "right-2.5 top-[72px] h-20 w-20 sm:h-24 sm:w-24"
+                ? "right-2.5 top-[82px] h-20 w-20 sm:h-[88px] sm:w-[88px]"
                 : "bottom-4 right-4 h-32 w-32 sm:h-36 sm:w-36",
             )}
           />
@@ -1187,6 +1550,7 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                   className={cn(
                     "relative flex h-16 w-16 items-center justify-center rounded-2xl border-[3px] border-white bg-gradient-to-b shadow-[0_5px_0_rgba(10,33,84,0.75),0_10px_24px_rgba(0,0,0,0.4)]",
                     itemMeta ? itemMeta.bg : "from-[#45adff] to-[#1d6fe0] opacity-85",
+                    isAutoFiring && "ring-4 ring-[#ffe14d]/85 animate-pulse",
                   )}
                 >
                   <span className="text-3xl leading-none drop-shadow">{itemMeta ? itemMeta.icon : "❓"}</span>
@@ -1197,16 +1561,26 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                   )}
                 </div>
                 <div className="rounded-2xl border-2 border-white/85 bg-[#124ea8]/85 px-3 py-1.5 shadow-[0_3px_0_rgba(10,33,84,0.65)]">
-                  <div className="text-xs font-black uppercase tracking-wider text-white" style={OUTLINE}>
-                    {itemMeta ? itemMeta.name : "No Weapon"}
+                  <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white" style={OUTLINE}>
+                    <span>{itemMeta ? itemMeta.name : "No Weapon"}</span>
+                    {itemMeta?.auto && (
+                      <span className="rounded-full bg-[#ffe14d] px-1.5 py-px text-[9px] font-black text-[#10234d]">
+                        AUTO
+                      </span>
+                    )}
+                    {isAutoFiring && (
+                      <span className="animate-pulse rounded-full bg-rose-500 px-1.5 py-px text-[9px] font-black text-white ring-1 ring-white">
+                        FIRING
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] font-bold text-sky-100">
-                    {itemMeta ? "Space / RT to Fire" : "Drive into a ? Crate"}
+                    {itemMeta ? itemMeta.hint : "Drive into a ? Crate"}
                   </div>
                 </div>
               </div>
               <div className="rounded-full border border-white/50 bg-[#0d357a]/75 px-3 py-0.5 text-[10px] font-bold text-sky-100">
-                Space / RT Fire · Shift / LT Boost · C Cam · Tab Scores
+                Space / RT Fire (1-Tap Auto MG/Bullets/Snowball/Mines) · Shift Boost · C Cam · Tab Scores
               </div>
             </div>
           )}
@@ -1286,12 +1660,18 @@ export function BattleView({ onExit }: { onExit: () => void }) {
                     className={cn(
                       "pointer-events-auto relative flex h-[70px] w-[70px] touch-none flex-col items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-b text-white shadow-[0_5px_0_rgba(120,24,10,0.8),0_10px_22px_rgba(0,0,0,0.45)] active:translate-y-[2px]",
                       itemMeta ? itemMeta.bg : "from-[#ff7847] to-[#dc2626]",
+                      isAutoFiring && "ring-4 ring-[#ffe14d]/85 animate-pulse",
                     )}
                   >
                     <span className="text-xl leading-none">{itemMeta ? itemMeta.icon : "🎯"}</span>
                     <span className="text-[9px] font-black uppercase tracking-wider" style={OUTLINE}>
-                      {itemMeta ? itemMeta.name.split(" ")[0] : "Fire"}
+                      {isAutoFiring ? "FIRING" : itemMeta ? itemMeta.name.split(" ")[0] : "Fire"}
                     </span>
+                    {itemMeta?.auto && !isAutoFiring && (
+                      <span className="absolute -left-1 -top-1 rounded-full border border-white bg-[#ffe14d] px-1 py-px text-[8px] font-black text-[#10234d]">
+                        AUTO
+                      </span>
+                    )}
                     {itemMeta && me && me.ammo >= 1 && (
                       <span className="absolute -right-1 -top-1 rounded-full border-2 border-white bg-[#ff6700] px-1.5 py-px font-mono text-[10px] font-black text-white">
                         ×{me.ammo}

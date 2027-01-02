@@ -39,10 +39,10 @@ export const SPAWNS = MAPS.standard.spawns;
 export const CRATE_POSITIONS = MAPS.standard.crates;
 
 export const KART_RADIUS = 0.65;
-export const KART_SPEED = 11.5;
-export const BOOST_SPEED = 18.5;
-export const REVERSE_SPEED = 6.5;
-export const TURN_RATE = 3.1;
+export const KART_SPEED = 15.2;
+export const BOOST_SPEED = 23.0;
+export const REVERSE_SPEED = 8.5;
+export const TURN_RATE = 3.35;
 export const MAX_HP = 100;
 export const MATCH_SEC = 180;
 export const COUNTDOWN_SEC = 3;
@@ -52,17 +52,20 @@ export const CRATE_RESPAWN_SEC = 6;
 export const MAX_ROOM_PLAYERS = 6;
 
 const GRAVITY = 24;
-const ACCEL = 22;
-const DECEL = 18;
+const ACCEL = 32;
+const DECEL = 24;
 const PROJ_RADIUS = 0.35;
 const MINE_ARM_SEC = 0.7;
 const MINE_TTL_SEC = 45;
-const MINE_TRIGGER_R = 1.65;
-const MINE_BLAST_R = 2.6;
+const MINE_TRIGGER_R = 1.75;
+const MINE_DIRECT_R = 1.25;
+const MINE_BLAST_R = 3.4;
 const FAKELOOT_TTL_SEC = 60;
-const FAKELOOT_BLAST_R = 3.2;
+const FAKELOOT_DIRECT_R = 1.45;
+const FAKELOOT_BLAST_R = 3.0;
 const MG_RANGE = 22;
-const MG_CONE_COS = Math.cos((20 * Math.PI) / 180);
+const MG_CONE_COS = Math.cos((25 * Math.PI) / 180);
+const MG_TTL = 0.55;
 
 export type ItemKind =
   | "machinegun"
@@ -116,6 +119,7 @@ export interface KartState {
   item: ItemKind | null;
   ammo: number;
   fireCd: number;
+  autoFireItem?: ItemKind | null;
   kills: number;
   deaths: number;
   damageDealt: number;
@@ -209,6 +213,37 @@ export interface BattleStanding {
   rank: number;
 }
 
+export type GameMode = "ffa" | "showdown" | "tdm";
+export type RoundFormat = "timer" | "score";
+export type WeaponFilter = "all" | "machinegun" | "rockets" | "mines" | "cannonballs" | "nuke";
+export type MatchModifier = "none" | "fast" | "low_grav" | "one_hit";
+
+export interface RoomConfig {
+  mode: GameMode;
+  roundFormat: RoundFormat;
+  roundTimerSec: number;
+  scoreTarget: number;
+  maxPlayers: number;
+  weapons: WeaponFilter;
+  modifiers: MatchModifier;
+  teams: boolean;
+  bots: boolean;
+  spectate: boolean;
+}
+
+export const DEFAULT_ROOM_CONFIG: RoomConfig = {
+  mode: "ffa",
+  roundFormat: "timer",
+  roundTimerSec: MATCH_SEC,
+  scoreTarget: 20,
+  maxPlayers: MAX_ROOM_PLAYERS,
+  weapons: "all",
+  modifiers: "none",
+  teams: false,
+  bots: true,
+  spectate: false,
+};
+
 export interface BattleSnapshot {
   t: number;
   mapId: MapId;
@@ -217,6 +252,7 @@ export interface BattleSnapshot {
   timeLeft: number;
   botsEnabled: boolean;
   hostId: string | null;
+  roomConfig?: RoomConfig;
   players: KartState[];
   projectiles: ProjectileState[];
   mines: MineState[];
@@ -226,13 +262,13 @@ export interface BattleSnapshot {
 }
 
 const ITEM_WEIGHTS: readonly { item: ItemKind; w: number; ammo: number }[] = [
-  { item: "machinegun", w: 12, ammo: 18 },
-  { item: "bullets", w: 14, ammo: 6 },
+  { item: "machinegun", w: 12, ammo: 165 },
+  { item: "bullets", w: 14, ammo: 27 },
   { item: "rockets", w: 12, ammo: 3 },
   { item: "cannonballs", w: 10, ammo: 4 },
   { item: "nuke", w: 4, ammo: 1 },
   { item: "grenuke", w: 8, ammo: 1 },
-  { item: "snowball", w: 10, ammo: 2 },
+  { item: "snowball", w: 10, ammo: 3 },
   { item: "mines", w: 12, ammo: 3 },
   { item: "spikes", w: 6, ammo: 1 },
   { item: "invincible", w: 3, ammo: 1 },
@@ -287,7 +323,9 @@ export function stepSingleKart(
   inp: KartInput,
   rawDt: number,
   map: MapDef,
-  t: number
+  t: number,
+  speedScale = 1,
+  gravityScale = 1
 ): { events: BattleEvent[] } {
   const dt = clamp(rawDt, 0, 0.1);
   const events: BattleEvent[] = [];
@@ -297,7 +335,9 @@ export function stepSingleKart(
   const stunned = p.stunTimer > 0;
   const th = frozen || stunned ? 0 : clamp(Number(inp.throttle) || 0, -1, 1);
   const st = frozen || stunned ? 0 : clamp(Number(inp.steer) || 0, -1, 1);
-  const invMult = p.invincibleTimer > 0 ? 1.25 : 1;
+  // Real Smash Karts multipliers: Invincibility Star = +45%, Spikes = +25%!
+  const buffMult = p.invincibleTimer > 0 ? 1.45 : p.spikesTimer > 0 ? 1.25 : 1;
+  const invMult = buffMult * speedScale;
   const boosting = !frozen && !stunned && (p.turboTimer > 0 || (!!inp.boost && th > 0.1));
 
   // Sample ground BEFORE stepping horizontally
@@ -306,7 +346,9 @@ export function stepSingleKart(
   if (g0.surface === "oil") p.oilTimer = Math.max(p.oilTimer, 0.35);
 
   const turnMult = p.oilTimer > 0 ? 1.35 : 1;
-  p.yaw = wrapAngle(p.yaw + st * TURN_RATE * turnMult * dt);
+  // Authentic Smash Karts W/S-tap tighter turning when coasting at speed
+  const coastBoost = p.grounded && Math.abs(p.speed) > 3 ? 1 + (1 - Math.abs(th)) * 0.28 : 1;
+  p.yaw = wrapAngle(p.yaw + st * TURN_RATE * turnMult * coastBoost * dt);
 
   const topSpeed = (boosting ? BOOST_SPEED : KART_SPEED) * invMult;
   const targetSpeed = th >= 0 ? th * topSpeed : th * REVERSE_SPEED * invMult;
@@ -401,7 +443,7 @@ export function stepSingleKart(
 
   // Vertical 2.5D physics (ramps, bridges, gravity, launch ramps)
   const g1 = sampleGround(map, p.x, p.z, p.y, t);
-  p.vy -= GRAVITY * dt;
+  p.vy -= GRAVITY * gravityScale * dt;
   p.y += p.vy * dt;
 
   if (p.y <= g1.y) {
@@ -445,6 +487,7 @@ export class ArenaSim {
   timeLeft = 0;
   botsEnabled: boolean;
   hostId: string | null = null;
+  roomConfig: RoomConfig = { ...DEFAULT_ROOM_CONFIG };
 
   private players = new Map<string, KartState>();
   private inputs = new Map<string, KartInput>();
@@ -461,8 +504,9 @@ export class ArenaSim {
   private nextId = 1;
   private botSeq = 0;
 
-  constructor(opts?: { botsEnabled?: boolean; targetPlayers?: number; mapId?: MapId }) {
-    this.botsEnabled = opts?.botsEnabled ?? true;
+  constructor(opts?: { botsEnabled?: boolean; targetPlayers?: number; mapId?: MapId; roomConfig?: Partial<RoomConfig> }) {
+    this.roomConfig = { ...DEFAULT_ROOM_CONFIG, ...(opts?.roomConfig ?? {}) };
+    this.botsEnabled = opts?.botsEnabled ?? this.roomConfig.bots;
     this.mapId = opts?.mapId && opts.mapId in MAPS ? opts.mapId : "standard";
     this.map = MAPS[this.mapId];
     this.resetCrates();
@@ -508,6 +552,22 @@ export class ArenaSim {
       p.speed = 0;
       p.vx = 0;
       p.vz = 0;
+    }
+    return true;
+  }
+
+  setRoomConfig(cfg: Partial<RoomConfig>): boolean {
+    if (this.phase === "playing" || this.phase === "countdown") return false;
+    this.roomConfig = {
+      ...this.roomConfig,
+      ...cfg,
+      roundTimerSec: clamp(Math.round(cfg.roundTimerSec ?? this.roomConfig.roundTimerSec), 30, 600),
+      scoreTarget: clamp(Math.round(cfg.scoreTarget ?? this.roomConfig.scoreTarget), 5, 100),
+      maxPlayers: clamp(Math.round(cfg.maxPlayers ?? this.roomConfig.maxPlayers), 2, MAX_ROOM_PLAYERS),
+    };
+    this.botsEnabled = this.roomConfig.bots;
+    if (this.roomConfig.roundFormat === "timer" && this.phase === "lobby") {
+      this.timeLeft = this.roomConfig.roundTimerSec;
     }
     return true;
   }
@@ -728,7 +788,7 @@ export class ArenaSim {
     return { fx: bestFx, fz: bestFz };
   }
 
-  fire(id: string): BattleEvent[] {
+  fire(id: string, fromAuto = false): BattleEvent[] {
     const events: BattleEvent[] = [];
     if (this.phase !== "playing") return events;
     const p = this.players.get(id);
@@ -738,12 +798,15 @@ export class ArenaSim {
 
     const fx = Math.sin(p.yaw);
     const fz = Math.cos(p.yaw);
-    const rightX = fz;
-    const rightZ = -fx;
     const item = p.item;
     const py = p.y + 0.55;
+    const addCd = (cd: number) => {
+      p.fireCd = fromAuto ? p.fireCd + cd : cd;
+    };
 
     if (item === "machinegun") {
+      // One tap auto-fires all 165 rounds over ~6.5 s (cannot stop mid-fire).
+      p.autoFireItem = "machinegun";
       const aim = this.findAimDir(p, MG_RANGE, MG_CONE_COS);
       this.projectiles.push({
         id: this.nextId++,
@@ -752,52 +815,61 @@ export class ArenaSim {
         x: p.x + aim.fx * (KART_RADIUS + 0.45),
         y: py,
         z: p.z + aim.fz * (KART_RADIUS + 0.45),
-        vx: aim.fx * 42,
+        vx: aim.fx * 48,
         vy: 0,
-        vz: aim.fz * 42,
-        ttl: 0.75,
-        dmg: 9,
+        vz: aim.fz * 48,
+        ttl: MG_TTL,
+        dmg: 6,
         splash: 0,
       });
-      p.fireCd = 0.11;
+      addCd(0.0394);
       p.ammo--;
-      events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
+      // Emit SFX event every 2nd round to keep 30 Hz broadcast lean
+      if (p.ammo % 2 === 0) events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "bullets") {
-      for (const s of [-0.28, 0.28]) {
-        this.projectiles.push({
-          id: this.nextId++,
-          kind: "bullet",
-          ownerId: p.id,
-          x: p.x + fx * (KART_RADIUS + 0.45) + rightX * s,
-          y: py,
-          z: p.z + fz * (KART_RADIUS + 0.45) + rightZ * s,
-          vx: fx * 36,
-          vy: 0,
-          vz: fz * 36,
-          ttl: 1.8,
-          dmg: 11,
-          splash: 0,
-        });
-      }
-      p.fireCd = 0.22;
+      // One tap auto-fires all 27 bullets over ~1.67 s.
+      p.autoFireItem = "bullets";
+      const spread = (Math.random() * 2 - 1) * (p.grounded ? 0.03 : 0.08);
+      const a = p.yaw + spread;
+      const bfx = Math.sin(a);
+      const bfz = Math.cos(a);
+      this.projectiles.push({
+        id: this.nextId++,
+        kind: "bullet",
+        ownerId: p.id,
+        x: p.x + bfx * (KART_RADIUS + 0.45),
+        y: py,
+        z: p.z + bfz * (KART_RADIUS + 0.45),
+        vx: bfx * 46,
+        vy: 0,
+        vz: bfz * 46,
+        ttl: 1.5,
+        dmg: 7,
+        splash: 0,
+      });
+      addCd(0.062);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "rockets") {
+      // Straight shooter with tiny natural dispersion (no aggressive auto-homing lock).
+      const a = p.yaw + (Math.random() * 2 - 1) * 0.015;
+      const rfx = Math.sin(a);
+      const rfz = Math.cos(a);
       this.projectiles.push({
         id: this.nextId++,
         kind: "rocket",
         ownerId: p.id,
-        x: p.x + fx * (KART_RADIUS + 0.55),
+        x: p.x + rfx * (KART_RADIUS + 0.55),
         y: py,
-        z: p.z + fz * (KART_RADIUS + 0.55),
-        vx: fx * 28,
+        z: p.z + rfz * (KART_RADIUS + 0.55),
+        vx: rfx * 36,
         vy: 0,
-        vz: fz * 28,
-        ttl: 3.2,
-        dmg: 45,
-        splash: 2.8,
+        vz: rfz * 36,
+        ttl: 2.8,
+        dmg: 50,
+        splash: 3.0,
       });
-      p.fireCd = 0.34;
+      addCd(0.34);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "cannonballs") {
@@ -808,14 +880,14 @@ export class ArenaSim {
         x: p.x + fx * (KART_RADIUS + 0.55),
         y: py + 0.15,
         z: p.z + fz * (KART_RADIUS + 0.55),
-        vx: fx * 22,
-        vy: 4.5,
-        vz: fz * 22,
+        vx: fx * 26,
+        vy: 5.5,
+        vz: fz * 26,
         ttl: 3.0,
-        dmg: 48,
-        splash: 2.2,
+        dmg: 45,
+        splash: 2.8,
       });
-      p.fireCd = 0.38;
+      addCd(0.38);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "nuke") {
@@ -826,14 +898,14 @@ export class ArenaSim {
         x: p.x + fx * (KART_RADIUS + 0.65),
         y: py + 0.4,
         z: p.z + fz * (KART_RADIUS + 0.65),
-        vx: fx * 16,
+        vx: fx * 18,
         vy: 2.2,
-        vz: fz * 16,
+        vz: fz * 18,
         ttl: 2.5,
         dmg: 100,
-        splash: 10,
+        splash: 11.0,
       });
-      p.fireCd = 0.5;
+      addCd(0.5);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "grenuke") {
@@ -844,18 +916,20 @@ export class ArenaSim {
         x: p.x + fx * (KART_RADIUS + 0.5),
         y: py + 0.25,
         z: p.z + fz * (KART_RADIUS + 0.5),
-        vx: fx * 15,
-        vy: 8.5,
-        vz: fz * 15,
+        vx: fx * 17,
+        vy: 8.8,
+        vz: fz * 17,
         ttl: 3.0,
-        fuse: 1.6,
-        dmg: 75,
-        splash: 5.5,
+        fuse: 1.4,
+        dmg: 80,
+        splash: 5.8,
       });
-      p.fireCd = 0.4;
+      addCd(0.4);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "snowball") {
+      // One tap auto-fires all 3 snowballs in a rapid burst.
+      p.autoFireItem = "snowball";
       this.projectiles.push({
         id: this.nextId++,
         kind: "snowball",
@@ -863,17 +937,19 @@ export class ArenaSim {
         x: p.x + fx * (KART_RADIUS + 0.5),
         y: py,
         z: p.z + fz * (KART_RADIUS + 0.5),
-        vx: fx * 26,
+        vx: fx * 30,
         vy: 0,
-        vz: fz * 26,
+        vz: fz * 30,
         ttl: 2.2,
-        dmg: 25,
+        dmg: 7,
         splash: 0,
       });
-      p.fireCd = 0.32;
+      addCd(0.18);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "mines") {
+      // One tap drops all 3 mines spaced behind the kart.
+      p.autoFireItem = "mines";
       const lim = this.map.half - 1;
       this.mines.push({
         id: this.nextId++,
@@ -884,18 +960,17 @@ export class ArenaSim {
         armIn: MINE_ARM_SEC,
         ttl: MINE_TTL_SEC,
       });
-      p.fireCd = 0.35;
+      addCd(0.28);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "spikes") {
       p.spikesTimer = 6.0;
-      p.fireCd = 0.3;
+      addCd(0.3);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "invincible") {
       p.invincibleTimer = 5.0;
-      p.turboTimer = Math.max(p.turboTimer, 5.0);
-      p.fireCd = 0.3;
+      addCd(0.3);
       p.ammo--;
       events.push({ type: "boost_pad", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     } else if (item === "fakeloot") {
@@ -908,7 +983,7 @@ export class ArenaSim {
         z: clamp(p.z - fz * 1.6, -lim, lim),
         ttl: FAKELOOT_TTL_SEC,
       });
-      p.fireCd = 0.35;
+      addCd(0.35);
       p.ammo--;
       events.push({ type: "fire", x: p.x, y: p.y, z: p.z, actorId: p.id, actorName: p.name, item });
     }
@@ -916,6 +991,7 @@ export class ArenaSim {
     if (p.ammo <= 0) {
       p.item = null;
       p.ammo = 0;
+      p.autoFireItem = null;
     }
     return events;
   }
@@ -928,10 +1004,11 @@ export class ArenaSim {
     kz: number,
     stunSec: number,
     events: BattleEvent[],
-    reason?: "spikes_ko" | "invincible_ko" | "freeze" | "lava_burn" | "bumper_hit"
+    reason?: "spikes_ko" | "invincible_ko" | "freeze" | "lava_burn" | "bumper_hit",
+    ignoreInvincible = false
   ) {
     if (!target.alive) return;
-    if (target.invincibleTimer > 0) {
+    if (target.invincibleTimer > 0 && !ignoreInvincible) {
       events.push({
         type: "shield_break",
         x: target.x,
@@ -964,8 +1041,8 @@ export class ArenaSim {
       return;
     }
 
-    const dealt = Math.min(target.hp, dmg);
-    target.hp = Math.max(0, target.hp - dmg);
+    const dealt = Math.min(target.hp, this.roomConfig.modifiers === "one_hit" ? MAX_HP : dmg);
+    target.hp = Math.max(0, target.hp - dealt);
     if (stunSec > 0) target.stunTimer = Math.max(target.stunTimer, stunSec);
     if (actor && actor.id !== target.id) actor.damageDealt += Math.round(dealt);
 
@@ -991,6 +1068,7 @@ export class ArenaSim {
       target.vy = 0;
       target.item = null;
       target.ammo = 0;
+      target.autoFireItem = null;
       target.turboTimer = 0;
       target.stunTimer = 0;
       target.freezeTimer = 0;
@@ -1021,7 +1099,9 @@ export class ArenaSim {
     ownerId: string,
     directTargetId: string | null,
     evType: "explosion" | "nuke" | "fakeloot_boom",
-    events: BattleEvent[]
+    events: BattleEvent[],
+    directDmg?: number,
+    ignoreInvincible = false
   ) {
     events.push({ type: evType, x, y, z, actorId: ownerId });
     const actor = this.players.get(ownerId);
@@ -1033,18 +1113,27 @@ export class ArenaSim {
       const d = Math.hypot(dx, dz);
       const dy = Math.abs(target.y - y);
       if ((d <= radius && dy <= Math.max(3.5, radius * 0.6)) || target.id === directTargetId) {
-        const u = target.id === directTargetId ? 1 : clamp(1 - d / radius, 0, 1);
-        const dmg = minEdgeDmg + (maxDmg - minEdgeDmg) * u;
+        const isDirect = target.id === directTargetId;
+        const u = isDirect ? 1 : clamp(1 - d / radius, 0, 1);
+        const dmg = isDirect && directDmg !== undefined ? directDmg : minEdgeDmg + (maxDmg - minEdgeDmg) * u;
         const nx = d > 1e-4 ? dx / d : Math.sin(actor?.yaw ?? 0);
         const nz = d > 1e-4 ? dz / d : Math.cos(actor?.yaw ?? 0);
-        const push = (evType === "nuke" ? 18 : 11) * (0.4 + 0.6 * u);
+        const push = (evType === "nuke" ? 18 : 12.5) * (0.4 + 0.6 * u);
         if (evType === "nuke") target.vy = Math.max(target.vy, 7.5 * (0.4 + 0.6 * u));
-        this.applyDamage(target, actor, dmg, nx * push, nz * push, 0, events);
+        this.applyDamage(target, actor, dmg, nx * push, nz * push, 0, events, undefined, ignoreInvincible);
       }
     }
   }
 
   private grantWeightedItem(p: KartState): ItemKind {
+    if (this.roomConfig.weapons !== "all") {
+      const found = ITEM_WEIGHTS.find((e) => e.item === this.roomConfig.weapons);
+      if (found) {
+        p.item = found.item;
+        p.ammo = found.ammo;
+        return found.item;
+      }
+    }
     let r = Math.random() * TOTAL_ITEM_WEIGHT;
     for (const e of ITEM_WEIGHTS) {
       r -= e.w;
@@ -1055,7 +1144,7 @@ export class ArenaSim {
       }
     }
     p.item = "bullets";
-    p.ammo = 6;
+    p.ammo = 27;
     return "bullets";
   }
 
@@ -1198,18 +1287,28 @@ export class ArenaSim {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft <= 0) {
         this.phase = "playing";
-        this.timeLeft = MATCH_SEC;
+        this.timeLeft = this.roomConfig.roundFormat === "timer" ? Math.max(30, this.roomConfig.roundTimerSec) : 3600;
       }
       return events;
     }
 
     if (this.phase !== "playing") return events;
 
-    this.timeLeft = Math.max(0, this.timeLeft - dt);
-    if (this.timeLeft <= 0) {
-      this.phase = "ended";
-      events.push({ type: "end" });
-      return events;
+    if (this.roomConfig.roundFormat === "timer") {
+      this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0) {
+        this.phase = "ended";
+        events.push({ type: "end" });
+        return events;
+      }
+    } else {
+      for (const pl of this.players.values()) {
+        if (pl.kills >= this.roomConfig.scoreTarget) {
+          this.phase = "ended";
+          events.push({ type: "end" });
+          return events;
+        }
+      }
     }
 
     for (const c of this.crates) {
@@ -1264,12 +1363,29 @@ export class ArenaSim {
       if (p.oilTimer > 0) p.oilTimer = Math.max(0, p.oilTimer - dt);
       if (p.spikesTimer > 0) p.spikesTimer = Math.max(0, p.spikesTimer - dt);
       if (p.invincibleTimer > 0) p.invincibleTimer = Math.max(0, p.invincibleTimer - dt);
-      if (p.fireCd > 0) p.fireCd = Math.max(0, p.fireCd - dt);
+      const autoActive = !!p.autoFireItem && p.autoFireItem === p.item && p.ammo > 0 && p.stunTimer <= 0 && p.freezeTimer <= 0;
+      if (autoActive) {
+        p.fireCd = Math.max(-0.1, p.fireCd - dt);
+      } else {
+        p.fireCd = Math.max(0, p.fireCd - dt);
+      }
 
       if (p.bot && p.stunTimer <= 0 && p.freezeTimer <= 0) this.updateBot(p, dt, events);
 
+      // Sub-tick accumulator auto-fire loop: identical round count & DPS at 30 Hz and 60 Hz!
+      if (p.autoFireItem && p.autoFireItem === p.item && p.ammo > 0 && p.stunTimer <= 0 && p.freezeTimer <= 0) {
+        let guard = 0;
+        while (p.autoFireItem === p.item && p.ammo > 0 && p.fireCd <= 0 && guard++ < 8) {
+          events.push(...this.fire(p.id, true));
+        }
+      } else if (p.autoFireItem && p.autoFireItem !== p.item) {
+        p.autoFireItem = null;
+      }
+
       const inp = this.inputs.get(p.id) ?? { throttle: 0, steer: 0, boost: false };
-      const res = stepSingleKart(p, inp, dt, this.map, this.t);
+      const modScale = this.roomConfig.modifiers === "fast" ? 1.25 : 1;
+      const gravScale = this.roomConfig.modifiers === "low_grav" ? 0.48 : 1;
+      const res = stepSingleKart(p, inp, dt, this.map, this.t, modScale, gravScale);
       for (const ev of res.events) {
         if (ev.type === "wall_bounce") {
           if ((this.bounceCd.get(p.id) ?? 0) <= 0) {
@@ -1364,7 +1480,23 @@ export class ArenaSim {
       }
       if (trigger) {
         this.fakeCrates.splice(i, 1);
-        this.explode(fc.x, fc.y, fc.z, FAKELOOT_BLAST_R, 70, 28, fc.ownerId, trigger.id, "fakeloot_boom", events);
+        events.push({ type: "fakeloot_boom", x: fc.x, y: fc.y, z: fc.z, actorId: fc.ownerId });
+        const actor = this.players.get(fc.ownerId);
+        // Fake loot: 100 direct instant smash (<= 1.45 m), 25 minor splash (<= 3.0 m); Invincibility protects!
+        for (const target of this.players.values()) {
+          if (!target.alive) continue;
+          const dx = target.x - fc.x;
+          const dz = target.z - fc.z;
+          const d = Math.hypot(dx, dz);
+          if (Math.abs(target.y - fc.y) > 2.2 || d > FAKELOOT_BLAST_R) continue;
+          if (target.id === fc.ownerId && target.id !== trigger.id) continue;
+          const isDirect = target.id === trigger.id || d <= FAKELOOT_DIRECT_R;
+          const dmg = isDirect ? MAX_HP : 25;
+          const nx = d > 1e-4 ? dx / d : Math.sin(actor?.yaw ?? 0);
+          const nz = d > 1e-4 ? dz / d : Math.cos(actor?.yaw ?? 0);
+          const push = isDirect ? 14 : 8;
+          this.applyDamage(target, actor, dmg, nx * push, nz * push, 0, events, undefined, false);
+        }
       }
     }
 
@@ -1394,6 +1526,15 @@ export class ArenaSim {
         }
         if (b.spikesTimer > 0 && a.invincibleTimer <= 0 && d <= 1.65) {
           this.applyDamage(a, b, 999, (-dx / (d || 1)) * 10, (-dz / (d || 1)) * 10, 0, events, "spikes_ko");
+          continue;
+        }
+        // Snowball shatter KO: ramming a frozen rival at speed shatters them instantly!
+        if (b.freezeTimer > 0 && a.freezeTimer <= 0 && d <= minDist + 0.3 && Math.abs(a.speed) >= 5) {
+          this.applyDamage(b, a, 999, (dx / (d || 1)) * 12, (dz / (d || 1)) * 12, 0, events, "freeze");
+          continue;
+        }
+        if (a.freezeTimer > 0 && b.freezeTimer <= 0 && d <= minDist + 0.3 && Math.abs(b.speed) >= 5) {
+          this.applyDamage(a, b, 999, (-dx / (d || 1)) * 12, (-dz / (d || 1)) * 12, 0, events, "freeze");
           continue;
         }
 
@@ -1426,31 +1567,6 @@ export class ArenaSim {
       const pr = this.projectiles[i];
       pr.ttl -= dt;
 
-      // Rocket subtle homing on open sightlines
-      if (pr.kind === "rocket") {
-        const spd = Math.hypot(pr.vx, pr.vz) || 28;
-        let target: KartState | null = null;
-        let bestD = 24;
-        for (const cand of aliveList) {
-          if (cand.id === pr.ownerId) continue;
-          const d = Math.hypot(cand.x - pr.x, cand.z - pr.z);
-          if (d < bestD && hasLineOfSight(this.map, pr.x, pr.y, pr.z, cand.x, cand.y, cand.z)) {
-            const dot = ((cand.x - pr.x) * pr.vx + (cand.z - pr.z) * pr.vz) / ((d || 1) * spd);
-            if (dot > 0.65) {
-              bestD = d;
-              target = cand;
-            }
-          }
-        }
-        if (target) {
-          const curA = Math.atan2(pr.vx, pr.vz);
-          const wantA = Math.atan2(target.x - pr.x, target.z - pr.z);
-          const nextA = curA + clamp(wrapAngle(wantA - curA), -1.6 * dt, 1.6 * dt);
-          pr.vx = Math.sin(nextA) * spd;
-          pr.vz = Math.cos(nextA) * spd;
-        }
-      }
-
       // Gravity for cannonball, nuke, grenuke
       if (pr.kind === "cannonball") pr.vy -= 14 * dt;
       else if (pr.kind === "nuke") pr.vy -= 10 * dt;
@@ -1465,7 +1581,7 @@ export class ArenaSim {
         pr.fuse -= dt;
         if (pr.fuse <= 0) {
           this.projectiles.splice(i, 1);
-          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, pr.dmg, 26, pr.ownerId, null, "explosion", events);
+          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, 80, 25, pr.ownerId, null, "explosion", events);
           continue;
         }
       }
@@ -1480,7 +1596,7 @@ export class ArenaSim {
           pr.vz *= 0.86;
         } else if (pr.kind === "nuke") {
           this.projectiles.splice(i, 1);
-          this.explode(pr.x, groundY, pr.z, pr.splash, 100, 45, pr.ownerId, null, "nuke", events);
+          this.explode(pr.x, groundY, pr.z, pr.splash, 50, 18, pr.ownerId, null, "nuke", events, 100);
           continue;
         }
       }
@@ -1527,9 +1643,17 @@ export class ArenaSim {
       if (remove) {
         this.projectiles.splice(i, 1);
         if (pr.kind === "nuke") {
-          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, 100, 45, pr.ownerId, hitTarget?.id ?? null, "nuke", events);
-        } else if (pr.kind === "rocket" || pr.kind === "cannonball") {
-          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, pr.dmg, Math.round(pr.dmg * 0.35), pr.ownerId, hitTarget?.id ?? null, "explosion", events);
+          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, 50, 18, pr.ownerId, hitTarget?.id ?? null, "nuke", events, 100);
+        } else if (pr.kind === "rocket") {
+          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, 25, 12, pr.ownerId, hitTarget?.id ?? null, "explosion", events, 50);
+        } else if (pr.kind === "cannonball") {
+          this.explode(pr.x, Math.max(0, pr.y), pr.z, pr.splash, 45, 18, pr.ownerId, hitTarget?.id ?? null, "explosion", events, 45);
+        } else if (hitTarget && pr.kind === "mg") {
+          // Authentic MG distance falloff: 6 dmg close-range down to 2 dmg at max range.
+          const falloff = clamp(pr.ttl / MG_TTL, 0.34, 1.0);
+          const actor = this.players.get(pr.ownerId);
+          const spd = Math.hypot(pr.vx, pr.vz) || 1;
+          this.applyDamage(hitTarget, actor, Math.round(pr.dmg * falloff), (pr.vx / spd) * 1.8, (pr.vz / spd) * 1.8, 0, events);
         } else if (hitTarget && pr.kind === "snowball") {
           const actor = this.players.get(pr.ownerId);
           hitTarget.freezeTimer = Math.max(hitTarget.freezeTimer, 3.0);
@@ -1565,7 +1689,26 @@ export class ArenaSim {
       }
       if (triggered) {
         this.mines.splice(i, 1);
-        this.explode(m.x, m.y, m.z, MINE_BLAST_R, 65, 25, m.ownerId, null, "explosion", events);
+        events.push({ type: "explosion", x: m.x, y: m.y, z: m.z, actorId: m.ownerId });
+        const actor = this.players.get(m.ownerId);
+        // Exact Smash Karts mine rule: direct step-on (<= 1.25m) = INSTANT KO (100 dmg),
+        // outer blast radius (1.25..3.4m) = linear 40 -> 20 dmg!
+        for (const target of this.players.values()) {
+          if (!target.alive) continue;
+          const dx = target.x - m.x;
+          const dz = target.z - m.z;
+          const d = Math.hypot(dx, dz);
+          if (Math.abs(target.y - m.y) > 2.2 || d > MINE_BLAST_R) continue;
+          const dmg =
+            d <= MINE_DIRECT_R
+              ? MAX_HP
+              : Math.round(40 - 20 * clamp((d - MINE_DIRECT_R) / (MINE_BLAST_R - MINE_DIRECT_R), 0, 1));
+          const nx = d > 1e-4 ? dx / d : Math.sin(actor?.yaw ?? 0);
+          const nz = d > 1e-4 ? dz / d : Math.cos(actor?.yaw ?? 0);
+          const push = d <= MINE_DIRECT_R ? 14 : 9.5;
+          target.vy = Math.max(target.vy, d <= MINE_DIRECT_R ? 6.5 : 3.5);
+          this.applyDamage(target, actor, dmg, nx * push, nz * push, 0, events);
+        }
       }
     }
 
@@ -1604,6 +1747,7 @@ export class ArenaSim {
       timeLeft: this.timeLeft,
       botsEnabled: this.botsEnabled,
       hostId: this.hostId,
+      roomConfig: { ...this.roomConfig },
       players: [...this.players.values()].map((p) => ({ ...p })),
       projectiles: this.projectiles.map((pr) => ({ ...pr })),
       mines: this.mines.map((m) => ({ ...m })),

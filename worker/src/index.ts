@@ -1,11 +1,13 @@
 // Zero-dependency Cloudflare Worker + D1 + SQLite Durable Object backend for Coco City accounts, cloud saves, Top Operators leaderboard, and Smash Kart Battle Arena.
 import {
   ArenaSim,
+  DEFAULT_ROOM_CONFIG,
   MAP_IDS,
   MAX_ROOM_PLAYERS,
   getMap,
   type BattleSnapshot,
   type MapId,
+  type RoomConfig,
 } from "../../src/arena/shared";
 
 interface D1Result<T = unknown> {
@@ -1256,6 +1258,7 @@ interface WsAttachment {
   quick: boolean;
   botsEnabled: boolean;
   mapId?: MapId;
+  roomConfig?: RoomConfig;
 }
 
 const DEFAULT_BATTLE_ROOM = "QUICK1";
@@ -1400,12 +1403,13 @@ export class BattleRoom {
   private quickMode = false;
   private botsEnabled = true;
   private mapId: MapId = "standard";
+  private roomConfig: RoomConfig = { ...DEFAULT_ROOM_CONFIG };
   private hostId: string | null = null;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
     this.env = env;
-    this.sim = new ArenaSim({ botsEnabled: true, mapId: this.mapId });
+    this.sim = new ArenaSim({ botsEnabled: true, mapId: this.mapId, roomConfig: this.roomConfig });
   }
 
   private getAttachment(ws: HibernatableWebSocket): WsAttachment {
@@ -1422,7 +1426,20 @@ export class BattleRoom {
       quick: false,
       botsEnabled: true,
       mapId: this.mapId,
+      roomConfig: this.roomConfig,
     };
+  }
+
+  private syncAttachments(): void {
+    for (const { ws, att } of this.getAuthedSockets()) {
+      ws.serializeAttachment({
+        ...att,
+        quick: this.quickMode,
+        botsEnabled: this.botsEnabled,
+        mapId: this.mapId,
+        roomConfig: { ...this.roomConfig },
+      });
+    }
   }
 
   private getAuthedSockets(): { ws: HibernatableWebSocket; att: WsAttachment }[] {
@@ -1460,6 +1477,11 @@ export class BattleRoom {
         if (att.mapId && isValidMapId(att.mapId) && this.sim.mapId !== att.mapId) {
           this.mapId = att.mapId;
           this.sim.setMap(this.mapId);
+        }
+        if (att.roomConfig && typeof att.roomConfig === "object") {
+          this.sim.setRoomConfig(att.roomConfig);
+          this.roomConfig = { ...this.sim.roomConfig };
+          this.botsEnabled = this.sim.botsEnabled;
         }
         this.addHumanToSim(att.playerId, att.username, att.livery);
         if (!this.hostId) this.hostId = att.playerId;
@@ -1521,7 +1543,7 @@ export class BattleRoom {
     const authed = this.getAuthedSockets();
     if (authed.length === 0) {
       this.stopTimers();
-      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId, roomConfig: this.roomConfig });
       this.hostId = null;
       return;
     }
@@ -1605,12 +1627,13 @@ export class BattleRoom {
     if (authedCount === 0) {
       this.quickMode = quick;
       this.botsEnabled = botsEnabled;
+      this.roomConfig = { ...DEFAULT_ROOM_CONFIG, bots: botsEnabled };
       this.mapId = rawMap && isValidMapId(rawMap)
         ? getMap(rawMap).id
         : quick
           ? MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)]
           : "standard";
-      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId, roomConfig: this.roomConfig });
     }
 
     const pair = new WebSocketPair();
@@ -1627,6 +1650,7 @@ export class BattleRoom {
       quick: this.quickMode,
       botsEnabled: this.botsEnabled,
       mapId: this.mapId,
+      roomConfig: { ...this.roomConfig },
     };
     server.serializeAttachment(attachment);
 
@@ -1695,12 +1719,14 @@ export class BattleRoom {
         quick: this.quickMode,
         botsEnabled: this.botsEnabled,
         mapId: this.mapId,
+        roomConfig: { ...this.roomConfig },
       };
       ws.serializeAttachment(nextAtt);
 
       if (!this.hostId) this.hostId = player.id;
       if (this.quickMode) {
         this.botsEnabled = true;
+        this.roomConfig = { ...this.roomConfig, bots: true };
       }
       this.addHumanToSim(player.id, player.name, player.livery);
 
@@ -1713,6 +1739,7 @@ export class BattleRoom {
         quick: this.quickMode,
         botsEnabled: this.botsEnabled,
         mapId: this.mapId,
+        roomConfig: { ...this.sim.roomConfig },
       });
 
       const snap = this.broadcastSnapshot();
@@ -1778,8 +1805,26 @@ export class BattleRoom {
       const snap = this.sim.getSnapshot();
       if (snap.phase !== "lobby" && snap.phase !== "ended") return;
       this.botsEnabled = Boolean(msg.enabled);
-      this.sim.setBotsEnabled(this.botsEnabled, MAX_ROOM_PLAYERS);
+      this.sim.setRoomConfig({ bots: this.botsEnabled });
+      this.roomConfig = { ...this.sim.roomConfig };
+      this.sim.setBotsEnabled(this.botsEnabled, this.roomConfig.maxPlayers);
+      this.syncAttachments();
       this.broadcastSnapshot();
+      return;
+    }
+
+    if (type === "setRoomConfig") {
+      if (playerId !== this.hostId) return;
+      const snap = this.sim.getSnapshot();
+      if (snap.phase !== "lobby" && snap.phase !== "ended") return;
+      if (!msg.config || typeof msg.config !== "object" || Array.isArray(msg.config)) return;
+      if (this.sim.setRoomConfig(msg.config as Partial<RoomConfig>)) {
+        this.botsEnabled = this.sim.botsEnabled;
+        this.roomConfig = { ...this.sim.roomConfig };
+        this.sim.setBotsEnabled(this.botsEnabled, this.roomConfig.maxPlayers);
+        this.syncAttachments();
+        this.broadcastSnapshot();
+      }
       return;
     }
 
@@ -1790,6 +1835,7 @@ export class BattleRoom {
       if (!isValidMapId(msg.mapId)) return;
       this.mapId = getMap(msg.mapId).id;
       this.sim.setMap(this.mapId);
+      this.syncAttachments();
       this.broadcastSnapshot();
       return;
     }
@@ -1821,7 +1867,7 @@ export class BattleRoom {
       this.stopTimers();
       this.hostId = null;
       this.statsPersisted = false;
-      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId });
+      this.sim = new ArenaSim({ botsEnabled: this.botsEnabled, mapId: this.mapId, roomConfig: this.roomConfig });
       return;
     }
 

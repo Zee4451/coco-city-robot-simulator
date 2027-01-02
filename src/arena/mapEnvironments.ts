@@ -101,6 +101,12 @@ export function buildDistinctMapEnvironment(
       addM(G(roundedBoxGeo(b.hw * 2 + 0.18, 0.36, b.hd * 2 + 0.18, 0.52, 0.08, 4)), orangeBumper, b.x, yMin + 0.38, b.z, mapGroup, false);
     }
 
+    // Curved orange terracotta race archways along East & West perimeter (clear of driving line!)
+    for (const sx of [-1, 1]) {
+      const oArch = addM(G(archSpanGeo(7.5, 1.15, 1.55)), orangeBumper, sx * (H + 0.85), 0, 0);
+      oArch.rotation.y = Math.PI / 2;
+    }
+
     // Checkered Start/Finish Gantry Truss with glowing start lights
     for (const z of [-H - 0.9, H + 0.9]) {
       const g = new THREE.Group();
@@ -168,8 +174,8 @@ export function buildDistinctMapEnvironment(
     const ocean = addM(G(new THREE.PlaneGeometry(280, 280).rotateX(-Math.PI / 2)), oceanMat, 0, -1.65, 0, mapGroup, false);
     animated.push({ kind: "scrollOcean", obj: ocean, speed: 0.04, phase: 0, baseY: -1.65, tex: textures.ocean });
 
-    // Rounded sandy beach island apron + layered shoreline foam ring!
-    const apron = addM(G(roundedBoxGeo(H * 2 + 18, 1.85, H * 2 + 22, 18, 0.8, 10)), sandMat, 0, -1.78, -4, mapGroup, false);
+    // Rounded sandy beach island apron + layered shoreline foam ring (flush BELOW floor y=0!)
+    const apron = addM(G(roundedBoxGeo(H * 2 + 18, 1.85, H * 2 + 22, 18, 0.8, 10)), sandMat, 0, -1.96, -4, mapGroup, false);
     void apron;
     const foam = addM(G(new THREE.RingGeometry(H + 10.5, H + 14.2, 40).rotateX(-Math.PI / 2)), foamMat, 0, -1.52, -3, mapGroup, false);
     animated.push({ kind: "pulse", obj: foam, speed: 1.6, phase: 0, baseY: -1.52 });
@@ -326,6 +332,30 @@ export function buildDistinctMapEnvironment(
     const cloudMat = std(0xffffff, { roughness: 0.92 });
 
     addM(G(displacedRockGeo(H * 1.15, 34, 9, 12, 5)).rotateX(Math.PI), rockMat, 0, -0.5, 0, mapGroup, false);
+
+    // Golden circular "SKY ARENA" emblem decal painted on floor (Screenshot #8!)
+    const emblemC = document.createElement("canvas");
+    emblemC.width = 512; emblemC.height = 512;
+    const eg = emblemC.getContext("2d")!;
+    eg.strokeStyle = "rgba(255,220,65,0.85)";
+    eg.lineWidth = 24;
+    eg.beginPath(); eg.arc(256, 256, 224, 0, Math.PI * 2); eg.stroke();
+    eg.setLineDash([28, 22]);
+    eg.lineWidth = 14;
+    eg.beginPath(); eg.arc(256, 256, 178, 0, Math.PI * 2); eg.stroke();
+    eg.setLineDash([]);
+    eg.fillStyle = "rgba(255,220,65,0.82)";
+    eg.font = "900 58px system-ui, sans-serif";
+    eg.textAlign = "center"; eg.textBaseline = "middle";
+    eg.fillText("SKY ARENA", 256, 256);
+    const embTex = new THREE.CanvasTexture(emblemC);
+    embTex.colorSpace = THREE.SRGBColorSpace;
+    texs.add(embTex);
+    addM(
+      G(new THREE.PlaneGeometry(18, 18).rotateX(-Math.PI / 2)),
+      basic(0xffffff, { map: embTex, transparent: true, opacity: 0.72, depthWrite: false }),
+      0, 0.045, 10, mapGroup, false,
+    );
 
     for (const pl of map.platforms) {
       addM(G(roundedBoxGeo(pl.hw * 2, 0.55, pl.hd * 2, 0.4, 0.1, 3)), marbleMat, pl.x, pl.y - 0.55, pl.z);

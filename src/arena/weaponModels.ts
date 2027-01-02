@@ -37,6 +37,25 @@ export interface WeaponAssets {
   rocketFinGeo: THREE.BufferGeometry;
   plumeGeo: THREE.BufferGeometry;
   flashPlaneGeo: THREE.BufferGeometry;
+  mgOuterGeo: THREE.BufferGeometry;
+  mgCoreGeo: THREE.BufferGeometry;
+  bulletCoreGeo: THREE.BufferGeometry;
+  bulletCrossGeo: THREE.BufferGeometry;
+  cannonSphereGeo: THREE.BufferGeometry;
+  cannonRingGeo: THREE.BufferGeometry;
+  nukeBodyGeo: THREE.BufferGeometry;
+  nukeStripeGeo: THREE.BufferGeometry;
+  nukeNoseGeo: THREE.BufferGeometry;
+  grenukeBodyGeo: THREE.BufferGeometry;
+  grenukeRingGeo: THREE.BufferGeometry;
+  grenukeCapGeo: THREE.BufferGeometry;
+  grenukeLedGeo: THREE.BufferGeometry;
+  snowballGeo: THREE.BufferGeometry;
+  rocketStripeGeo: THREE.BufferGeometry;
+  mineBaseGeo: THREE.BufferGeometry;
+  mineCollarGeo: THREE.BufferGeometry;
+  mineLedGeo: THREE.BufferGeometry;
+  mineLedMat: THREE.MeshBasicMaterial;
   dispose: () => void;
 }
 
@@ -88,6 +107,25 @@ export function createWeaponAssets(textures: ArenaTextures, fakeCrateTex: THREE.
     rocketFinGeo: trackGeo(new THREE.BoxGeometry(0.045, 0.22, 0.26)),
     plumeGeo,
     flashPlaneGeo: trackGeo(new THREE.PlaneGeometry(0.85, 0.85)),
+    mgOuterGeo: trackGeo(new THREE.BoxGeometry(0.12, 0.12, 1.75)),
+    mgCoreGeo: trackGeo(new THREE.BoxGeometry(0.055, 0.055, 1.55)),
+    bulletCoreGeo: trackGeo(new THREE.BoxGeometry(0.15, 0.13, 1.45)),
+    bulletCrossGeo: trackGeo(new THREE.BoxGeometry(0.28, 0.045, 1.1)),
+    cannonSphereGeo: trackGeo(new THREE.SphereGeometry(0.38, 14, 12)),
+    cannonRingGeo: trackGeo(new THREE.TorusGeometry(0.37, 0.036, 6, 14)),
+    nukeBodyGeo: trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 1.4, 14).rotateX(Math.PI / 2)),
+    nukeStripeGeo: trackGeo(new THREE.CylinderGeometry(0.35, 0.35, 0.34, 14).rotateX(Math.PI / 2)),
+    nukeNoseGeo: trackGeo(new THREE.ConeGeometry(0.35, 0.65, 14).rotateX(Math.PI / 2)),
+    grenukeBodyGeo: trackGeo(new THREE.SphereGeometry(0.38, 14, 12)),
+    grenukeRingGeo: trackGeo(new THREE.TorusGeometry(0.37, 0.055, 6, 14)),
+    grenukeCapGeo: trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 0.16, 10)),
+    grenukeLedGeo: trackGeo(new THREE.SphereGeometry(0.095, 8, 8)),
+    snowballGeo: trackGeo(new THREE.SphereGeometry(0.36, 14, 12)),
+    rocketStripeGeo: trackGeo(new THREE.CylinderGeometry(0.168, 0.168, 0.2, 12).rotateX(Math.PI / 2)),
+    mineBaseGeo: trackGeo(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 14)),
+    mineCollarGeo: trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.12, 14)),
+    mineLedGeo: trackGeo(new THREE.SphereGeometry(0.13, 10, 8)),
+    mineLedMat: trackMat(new THREE.MeshBasicMaterial({ color: 0xff2244 })),
     dispose: () => { for (const g of geometries) g.dispose(); for (const m of materials) m.dispose(); },
   };
 }
@@ -116,40 +154,46 @@ export function createWeaponRig(assets: WeaponAssets): WeaponRig {
   const mounts = new Map<ItemKind, THREE.Group>();
   const register = (kind: ItemKind, g: THREE.Group) => { g.visible = false; group.add(g); mounts.set(kind, g); return g; };
 
-  // 1. MACHINEGUN (Ref 4!)
+  // 1. MACHINEGUN: Iconic hovering green HELICOPTER-ROTOR minigun drone (Screenshots #4-#5!)
   const mg = register("machinegun", new THREE.Group());
-  mg.position.set(-0.78, 0.56, 0.14);
+  mg.position.set(0, 1.68, 0.25);
   const mgGun = new THREE.Group();
   mg.add(mgGun);
-  const mgBody = new THREE.Mesh(assets.trackGeo(roundedBoxGeo(0.24, 0.28, 0.54, 0.05, 0.02, 3)), assets.greenMat);
-  mgBody.position.set(0, -0.14, -0.05); mgBody.castShadow = true;
-  const mgClamp = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.155, 0.155, 0.12, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
-  mgClamp.position.set(0, 0.01, 0.24);
-  const mgDrum = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.165, 0.165, 0.14, 14).rotateZ(Math.PI / 2)), assets.yellowMat);
-  mgDrum.position.set(-0.17, -0.04, -0.04);
-  const mgDrumCap = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.16, 10).rotateZ(Math.PI / 2)), assets.greenMat);
-  mgDrumCap.position.set(-0.17, -0.04, -0.04);
-  const mgBelt = new THREE.Mesh(assets.trackGeo(roundedBoxGeo(0.09, 0.12, 0.16, 0.02, 0.01, 2)), assets.brassMat);
-  mgBelt.position.set(-0.12, -0.02, 0.04);
-  const mgStrut = new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(0.28, 0.08, 0.16)), assets.darkSteelMat);
-  mgStrut.position.set(0.18, -0.09, -0.02);
+  const mgBody = new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.28, 12, 10)), assets.greenMat);
+  mgBody.scale.set(0.95, 0.9, 1.28); mgBody.castShadow = true;
+  const mgSideBox = new THREE.Mesh(assets.trackGeo(roundedBoxGeo(0.14, 0.2, 0.26, 0.03, 0.015, 2)), assets.yellowMat);
+  mgSideBox.position.set(-0.26, -0.06, -0.02);
+  const mgClamp = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.15, 0.15, 0.12, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
+  mgClamp.position.set(0, -0.02, 0.32);
+  // Helicopter rotor mast + spinning blades!
+  const mgMast = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.035, 0.045, 0.22, 8)), assets.darkSteelMat);
+  mgMast.position.set(0, 0.28, 0);
+  const mgRotor = new THREE.Group();
+  mgRotor.position.set(0, 0.39, 0);
+  for (let r = 0; r < 2; r++) {
+    const blade = new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(1.18, 0.022, 0.1)), assets.steelMat);
+    blade.rotation.y = (r * Math.PI) / 2;
+    mgRotor.add(blade);
+  }
+  const mgRotorHub = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 10)), assets.yellowMat);
+  mgRotor.add(mgRotorHub);
   const mgSpin = new THREE.Group();
-  mgSpin.position.set(0, 0.01, 0.28);
-  const barrelGeo = assets.trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.82, 8).rotateX(Math.PI / 2));
+  mgSpin.position.set(0, -0.02, 0.34);
+  const barrelGeo = assets.trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.78, 8).rotateX(Math.PI / 2));
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const b = new THREE.Mesh(barrelGeo, assets.steelMat);
-    b.position.set(Math.cos(a) * 0.088, Math.sin(a) * 0.088, 0.4); b.castShadow = true;
+    b.position.set(Math.cos(a) * 0.084, Math.sin(a) * 0.084, 0.38); b.castShadow = true;
     mgSpin.add(b);
   }
-  const ringMid = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
-  ringMid.position.z = 0.54;
-  const ringTip = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.07, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
-  ringTip.position.z = 0.78;
+  const ringMid = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.135, 0.135, 0.07, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
+  ringMid.position.z = 0.5;
+  const ringTip = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.135, 0.135, 0.065, 12).rotateX(Math.PI / 2)), assets.darkSteelMat);
+  ringTip.position.z = 0.74;
   mgSpin.add(ringMid, ringTip);
   const mgFlash = makeAdditiveFlash(assets, assets.flashYellowMat, assets.plumeYellowMat, 1.15);
-  mgFlash.position.set(0, 0.01, 1.14);
-  mgGun.add(mgBody, mgClamp, mgDrum, mgDrumCap, mgBelt, mgStrut, mgSpin, mgFlash);
+  mgFlash.position.set(0, -0.02, 1.12);
+  mgGun.add(mgBody, mgSideBox, mgClamp, mgMast, mgRotor, mgSpin, mgFlash);
 
   // 2. BULLETS
   const bullets = register("bullets", new THREE.Group());
@@ -325,7 +369,7 @@ export function createWeaponRig(assets: WeaponAssets): WeaponRig {
   let fMg = 0, fBL = 0, fBR = 0, fRk = 0, fCn = 0, fNk = 0, fGn = 0, fSn = 0;
 
   const triggerFire = (item: ItemKind): { backblast?: THREE.Vector3; muzzle?: THREE.Vector3 } => {
-    if (item === "machinegun") { recoilMg = 1; fMg = 0.11; mgSpinSpd = 32; return { muzzle: new THREE.Vector3(-0.78, 0.58, 1.3) }; }
+    if (item === "machinegun") { recoilMg = 1; fMg = 0.11; mgSpinSpd = 32; return { muzzle: new THREE.Vector3(0, 1.66, 1.35) }; }
     if (item === "bullets") {
       if (bAlt++ % 2 === 0) { recoilBL = 1; fBL = 0.1; } else { recoilBR = 1; fBR = 0.1; }
       return { muzzle: new THREE.Vector3(bAlt % 2 === 0 ? 0.74 : -0.74, 0.56, 0.9) };
@@ -341,10 +385,12 @@ export function createWeaponRig(assets: WeaponAssets): WeaponRig {
   const sync = (item: ItemKind | null, ammo: number, dt: number, time: number) => {
     for (const [k, g] of mounts) g.visible = k === item;
     if (item === "machinegun") {
-      mgSpinSpd *= Math.exp(-dt * 4.5); mgSpin.rotation.z += (1.2 + mgSpinSpd) * dt;
+      mg.position.y = 1.68 + Math.sin(time * 5.2) * 0.08;
+      mgRotor.rotation.y += dt * 32;
+      mgSpinSpd *= Math.exp(-dt * 4.5); mgSpin.rotation.z += (1.8 + mgSpinSpd) * dt;
       recoilMg *= Math.exp(-dt * 18); mgGun.position.z = -recoilMg * 0.14;
       fMg = Math.max(0, fMg - dt); mgFlash.visible = fMg > 0;
-      if (mgFlash.visible) { mgFlash.rotation.z = time * 42; mgFlash.scale.setScalar(0.88 + Math.sin(time * 90) * 0.2); }
+      if (mgFlash.visible) { mgFlash.rotation.z = time * 46; mgFlash.scale.setScalar(0.9 + Math.sin(time * 95) * 0.22); }
     } else if (item === "bullets") {
       recoilBL *= Math.exp(-dt * 18); recoilBR *= Math.exp(-dt * 18);
       bulletRecs[0].barrel.position.z = -recoilBL * 0.12; bulletRecs[1].barrel.position.z = -recoilBR * 0.12;
@@ -386,27 +432,27 @@ export function buildProjectileMesh(kind: ProjectileKind, assets: WeaponAssets):
   const g = new THREE.Group();
   if (kind === "mg") {
     g.add(
-      new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 1.3)), assets.flashYellowMat),
-      new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(0.06, 0.06, 1.15)), assets.whiteMat),
+      new THREE.Mesh(assets.mgOuterGeo, assets.flashYellowMat),
+      new THREE.Mesh(assets.mgCoreGeo, assets.whiteMat),
     );
   } else if (kind === "bullet") {
     g.add(
-      new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(0.18, 0.15, 1.2)), assets.cyanGlowMat),
-      new THREE.Mesh(assets.trackGeo(new THREE.BoxGeometry(0.3, 0.05, 0.24)), assets.flashCyanMat),
+      new THREE.Mesh(assets.bulletCoreGeo, assets.cyanGlowMat),
+      new THREE.Mesh(assets.bulletCrossGeo, assets.flashCyanMat),
     );
   } else if (kind === "cannonball") {
     const fuse = new THREE.Mesh(assets.flashPlaneGeo, assets.flashOrangeMat);
     fuse.scale.setScalar(0.45); fuse.position.set(0, 0.4, 0);
     g.add(
-      new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.38, 14, 12)), assets.darkSteelMat),
-      new THREE.Mesh(assets.trackGeo(new THREE.TorusGeometry(0.37, 0.036, 6, 14)), assets.brassMat),
+      new THREE.Mesh(assets.cannonSphereGeo, assets.darkSteelMat),
+      new THREE.Mesh(assets.cannonRingGeo, assets.brassMat),
       fuse,
     );
   } else if (kind === "nuke") {
-    const body = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 1.4, 14).rotateX(Math.PI / 2)), assets.yellowMat);
-    const stripe = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.35, 0.35, 0.34, 14).rotateX(Math.PI / 2)), assets.darkSteelMat);
+    const body = new THREE.Mesh(assets.nukeBodyGeo, assets.yellowMat);
+    const stripe = new THREE.Mesh(assets.nukeStripeGeo, assets.darkSteelMat);
     stripe.position.z = 0.12;
-    const nose = new THREE.Mesh(assets.trackGeo(new THREE.ConeGeometry(0.35, 0.65, 14).rotateX(Math.PI / 2)), assets.redMat);
+    const nose = new THREE.Mesh(assets.nukeNoseGeo, assets.redMat);
     nose.position.z = 1.02;
     for (let i = 0; i < 4; i++) {
       const f = new THREE.Mesh(assets.rocketFinGeo, assets.redMat);
@@ -419,23 +465,23 @@ export function buildProjectileMesh(kind: ProjectileKind, assets: WeaponAssets):
     const p2 = new THREE.Mesh(assets.plumeGeo, assets.plumeOrangeMat); p2.rotation.z = Math.PI / 2; p2.scale.set(2.1, 2.1, 1.9); p2.position.z = -0.7;
     g.add(body, stripe, nose, p1, p2);
   } else if (kind === "grenuke") {
-    const cap = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 0.16, 10)), assets.darkSteelMat);
+    const cap = new THREE.Mesh(assets.grenukeCapGeo, assets.darkSteelMat);
     cap.position.y = 0.38;
-    const led = new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.095, 8, 8)), assets.redMat);
+    const led = new THREE.Mesh(assets.grenukeLedGeo, assets.redMat);
     led.position.y = 0.5;
     g.add(
-      new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.38, 14, 12)), assets.greenMat),
-      new THREE.Mesh(assets.trackGeo(new THREE.TorusGeometry(0.37, 0.055, 6, 14)), assets.yellowMat),
+      new THREE.Mesh(assets.grenukeBodyGeo, assets.greenMat),
+      new THREE.Mesh(assets.grenukeRingGeo, assets.yellowMat),
       cap, led,
     );
   } else if (kind === "snowball") {
     g.add(
-      new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.36, 14, 12)), assets.iceMat),
+      new THREE.Mesh(assets.snowballGeo, assets.iceMat),
       new THREE.Mesh(assets.flashPlaneGeo, assets.flashCyanMat),
     );
   } else {
     const body = new THREE.Mesh(assets.rocketBodyGeo, assets.whiteMat);
-    const stripe = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.168, 0.168, 0.2, 12).rotateX(Math.PI / 2)), assets.orangeRedMat);
+    const stripe = new THREE.Mesh(assets.rocketStripeGeo, assets.orangeRedMat);
     stripe.position.z = -0.1;
     const nose = new THREE.Mesh(assets.rocketNoseGeo, assets.redMat);
     nose.position.z = 0.62;
@@ -454,11 +500,11 @@ export function buildProjectileMesh(kind: ProjectileKind, assets: WeaponAssets):
 
 export function buildMineMesh(assets: WeaponAssets): THREE.Group {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 14)), assets.redMat);
+  const base = new THREE.Mesh(assets.mineBaseGeo, assets.redMat);
   base.position.y = 0.08; base.castShadow = true;
-  const collar = new THREE.Mesh(assets.trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.12, 14)), assets.darkSteelMat);
+  const collar = new THREE.Mesh(assets.mineCollarGeo, assets.darkSteelMat);
   collar.position.y = 0.17;
-  const led = new THREE.Mesh(assets.trackGeo(new THREE.SphereGeometry(0.13, 10, 8)), new THREE.MeshBasicMaterial({ color: 0xff2244 }));
+  const led = new THREE.Mesh(assets.mineLedGeo, assets.mineLedMat);
   led.position.y = 0.25;
   g.add(base, collar, led);
   return g;

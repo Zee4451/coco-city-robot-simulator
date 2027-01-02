@@ -13,6 +13,7 @@ import {
 } from "./mapEnvironments";
 import {
   ArenaSim,
+  DEFAULT_ROOM_CONFIG,
   getMap,
   stepSingleKart,
   type BattleEvent,
@@ -22,6 +23,7 @@ import {
   type KartState,
   type MapDef,
   type MapId,
+  type RoomConfig,
 } from "./shared";
 import {
   buildMineMesh,
@@ -697,6 +699,7 @@ export class ArenaEngine {
   private touchSteer = 0;
   private touchFire = false;
   private touchBoost = false;
+  private onlineFireCd = 0;
   private padPrevFire = false;
   private padPrevCam = false;
   private padPrevHorn = false;
@@ -1159,9 +1162,11 @@ export class ArenaEngine {
       const oldY = this.predKart.y;
       const oldZ = this.predKart.z;
       const reconciled: KartState = { ...serverMe };
+      const modScale = snap.roomConfig?.modifiers === "fast" ? 1.25 : 1;
+      const gravScale = snap.roomConfig?.modifiers === "low_grav" ? 0.48 : 1;
       this.pendingInputs = this.pendingInputs.filter((p) => p.seq > serverMe.lastAckSeq);
       for (const p of this.pendingInputs) {
-        stepSingleKart(reconciled, p.input, p.dt, this.map, snap.gearTime);
+        stepSingleKart(reconciled, p.input, p.dt, this.map, snap.gearTime, modScale, gravScale);
       }
       const dx = oldX - reconciled.x;
       const dy = oldY - reconciled.y;
@@ -1311,8 +1316,11 @@ export class ArenaEngine {
       }
     }
 
-    // Ramps (exact upward chevron orientation preserved!)
+    // Ramps (exact upward chevron orientation preserved + solid grounded wedge/supports!)
     const rampMat = new THREE.MeshToonMaterial({ map: this.mapRampTex, gradientMap: this.toonGrad });
+    const rampBaseColor = new THREE.Color(map.accent).multiplyScalar(0.72);
+    const rampBaseMat = new THREE.MeshToonMaterial({ color: rampBaseColor, gradientMap: this.toonGrad });
+    const rampRailMat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: this.toonGrad });
     for (const rm of map.ramps) {
       const alongX = rm.dir === "+x" || rm.dir === "-x";
       const run = alongX ? rm.hw * 2 : rm.hd * 2;
@@ -1329,7 +1337,46 @@ export class ArenaEngine {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, len), rampMat);
       slab.rotation.x = -slope;
       slab.position.y = -0.09;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
       g.add(slab);
+      for (const sx of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, len), rampRailMat);
+        rail.position.set(sx * (w / 2 - 0.06), 0.06, 0);
+        rail.rotation.x = -slope;
+        g.add(rail);
+      }
+      if (rise > 0.05 && rm.yLow <= 0.05) {
+        const yBot = -(rm.yLow + rm.yHigh) / 2;
+        const yLo = -rise / 2;
+        const yHi = rise / 2;
+        const shape = new THREE.Shape();
+        shape.moveTo(-run / 2, yBot);
+        shape.lineTo(run / 2, yBot);
+        shape.lineTo(run / 2, Math.max(yBot + 0.05, yHi - 0.12));
+        shape.lineTo(-run / 2, Math.max(yBot + 0.05, yLo - 0.12));
+        shape.closePath();
+        const wedgeGeo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.2, w - 0.08), bevelEnabled: false });
+        wedgeGeo.translate(0, 0, -Math.max(0.2, w - 0.08) / 2);
+        wedgeGeo.rotateY(-Math.PI / 2);
+        const wedge = new THREE.Mesh(wedgeGeo, rampBaseMat);
+        wedge.castShadow = true;
+        wedge.receiveShadow = true;
+        g.add(wedge);
+      } else if (rise > 0.05 && rm.yLow > 0.05) {
+        const yBot = -(rm.yLow + rm.yHigh) / 2;
+        const beamH = Math.max(0.2, rise);
+        const under = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, beamH * 0.45, len * 0.96), rampBaseMat);
+        under.rotation.x = -slope;
+        under.position.y = -0.25;
+        g.add(under);
+        const legH = Math.max(0.2, rm.yLow - 0.1);
+        for (const sx of [-1, 1]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.45, legH, 0.45), rampBaseMat);
+          leg.position.set(sx * (w / 2 - 0.3), yBot + legH / 2, -run / 2 + 0.35);
+          g.add(leg);
+        }
+      }
       this.mapGroup.add(g);
     }
 
@@ -1480,7 +1527,12 @@ export class ArenaEngine {
         this.emitState(true);
       }
       if ((e.code === "Space" || e.code === "Enter" || e.code === "KeyE") && !e.repeat) {
-        this.triggerFire();
+        // In private room waiting lobby, Space immediately starts the round! (Screenshot #9!)
+        if (this.mode !== "idle" && this.snapshot?.phase === "lobby" && this.snapshot.hostId === this.myId && e.code === "Space") {
+          this.startMatch();
+        } else {
+          this.triggerFire();
+        }
       }
       if (e.code === "Escape" && !e.repeat) this.onPause?.();
       this.keys.add(e.code);
@@ -1584,6 +1636,35 @@ export class ArenaEngine {
     }
   }
 
+  /** Create a private room waiting in lobby with live aerial map background! */
+  startPrivateRoom(config: Partial<RoomConfig>, mapId: MapId = this.activeMapId, roomCode?: string) {
+    this.audio.start();
+    this.audio.setVolume(useUI.getState().settings.volume);
+    this.net.close();
+    this.clearDynamicMeshes();
+    this.snapBuffer = [];
+    this.pendingInputs = [];
+    this.predDtAcc = 0;
+    this.predKart = null;
+    this.killFeed = [];
+    this.smashedBanner = null;
+    this.error = "";
+    const me = this.meProfile();
+    this.myId = me.id;
+    this.mode = "offline";
+    this.netStatus = "disconnected";
+    this.roomCode = (roomCode || Math.random().toString(36).slice(2, 8)).toUpperCase();
+    const cfg: RoomConfig = { ...DEFAULT_ROOM_CONFIG, ...config };
+    this.rebuildMap(mapId);
+    this.sim = new ArenaSim({ botsEnabled: cfg.bots, mapId: this.activeMapId, roomConfig: cfg });
+    this.sim.addPlayer(me.id, me.name, me.livery, false);
+    if (cfg.bots) this.sim.fillBots(Math.max(2, Math.min(6, cfg.maxPlayers)));
+    // Stay in phase === "lobby" so user sees live 3D arena + Players panel + "Press Space to start round"!
+    this.snapshot = this.sim.getSnapshot();
+    this.syncLobbyVisibility();
+    this.emitState(true);
+  }
+
   startOffline(botsCount = 5, mapId: MapId = this.activeMapId) {
     this.audio.start();
     this.audio.setVolume(useUI.getState().settings.volume);
@@ -1655,6 +1736,17 @@ export class ArenaEngine {
   setBotsEnabled(enabled: boolean) {
     if (this.mode === "online") this.net.sendSetBots(enabled);
     else if (this.sim) this.sim.setBotsEnabled(enabled, 6);
+  }
+
+  setRoomConfig(cfg: Partial<RoomConfig>) {
+    if (this.mode === "online") {
+      this.net.sendSetRoomConfig(cfg);
+    } else if (this.sim) {
+      this.sim.setRoomConfig(cfg);
+      this.sim.setBotsEnabled(this.sim.botsEnabled, this.sim.roomConfig.maxPlayers);
+      this.snapshot = this.sim.getSnapshot();
+      this.emitState(true);
+    }
   }
 
   startMatch() {
@@ -2027,15 +2119,34 @@ export class ArenaEngine {
     invAura.position.y = 0.66;
     invAura.visible = false;
 
-    // Upgraded chunky 8-spike beveled metallic belt when Spikes power is active!
+    // Chunky orbiting spiked sea-mine balls (matching Smash Karts Screenshots #6 & #7!)
     const spikesGroup = new THREE.Group();
-    spikesGroup.position.y = 0.62;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const cone = new THREE.Mesh(this.spikeConeGeo, this.spikeMat);
-      cone.position.set(Math.cos(a) * 1.56, 0, Math.sin(a) * 1.56);
-      cone.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
-      spikesGroup.add(cone);
+    spikesGroup.position.y = 0.68;
+    const spikeBallGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    const spikeBallMat = new THREE.MeshStandardMaterial({ color: 0x1a1e28, roughness: 0.48, metalness: 0.55 });
+    const miniSpikeGeo = new THREE.ConeGeometry(0.085, 0.34, 6);
+    const miniSpikeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.32, metalness: 0.35 });
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const orb = new THREE.Group();
+      orb.position.set(Math.cos(a) * 1.62, Math.sin(i * 1.8) * 0.14, Math.sin(a) * 1.62);
+      const ball = new THREE.Mesh(spikeBallGeo, spikeBallMat);
+      ball.castShadow = true;
+      orb.add(ball);
+      const dirs = [
+        [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
+      ];
+      for (const [dx, dy, dz] of dirs) {
+        const sp = new THREE.Mesh(miniSpikeGeo, miniSpikeMat);
+        sp.position.set(dx * 0.28, dy * 0.28, dz * 0.28);
+        if (dy < 0) sp.rotation.x = Math.PI;
+        else if (dx > 0) sp.rotation.z = -Math.PI / 2;
+        else if (dx < 0) sp.rotation.z = Math.PI / 2;
+        else if (dz > 0) sp.rotation.x = Math.PI / 2;
+        else if (dz < 0) sp.rotation.x = -Math.PI / 2;
+        orb.add(sp);
+      }
+      spikesGroup.add(orb);
     }
     spikesGroup.visible = false;
 
@@ -2299,15 +2410,18 @@ export class ArenaEngine {
         this.spawnPuff(bx - rx, kv.y + 0.52, bz - rz, puffCol, 0.22, isTurbo ? 0.72 : 0.52, 0.28, 0, 0.85, 0);
       }
 
-      // Continuous wide tire drift skid ribbons & drift dust puffs
+      // Continuous wide tire drift skid ribbons & blue-grey drift smoke puffs (Screenshot #3!)
       if (p.id === this.myId) {
-        const drifting = p.alive && p.grounded && Math.abs(p.speed) > 3.5 && (Math.abs(localInp.steer) > 0.3 || (p.oilTimer ?? 0) > 0);
+        const drifting = p.alive && p.grounded && Math.abs(p.speed) > 4.0 && (Math.abs(localInp.steer) > 0.32 || (p.oilTimer ?? 0) > 0);
         if (drifting) {
           this.stampSkid(kv, kv.x, kv.y, kv.z, kv.yaw);
           if (doExhaustPuff) {
-            const dx = kv.x - Math.sin(kv.yaw) * 0.78;
-            const dz = kv.z - Math.cos(kv.yaw) * 0.78;
-            this.spawnPuff(dx, kv.y + 0.14, dz, 0xffffff, 0.22, 0.62, 0.32, 0, 0.5, 0);
+            const dx = kv.x - Math.sin(kv.yaw) * 0.86;
+            const dz = kv.z - Math.cos(kv.yaw) * 0.86;
+            const rx = Math.cos(kv.yaw) * 0.48;
+            const rz = -Math.sin(kv.yaw) * 0.48;
+            this.spawnPuff(dx + rx, kv.y + 0.16, dz + rz, 0x9cb4cf, 0.28, 0.88, 0.45, 0, 0.85, 0);
+            this.spawnPuff(dx - rx, kv.y + 0.16, dz - rz, 0x9cb4cf, 0.28, 0.88, 0.45, 0, 0.85, 0);
           }
         } else {
           this.clearSkidTrail(kv);
@@ -2547,10 +2661,10 @@ export class ArenaEngine {
       );
       const absSpd = Math.abs(me.speed);
       const isBoost = me.turboTimer > 0 || (me.invincibleTimer ?? 0) > 0 || (localInp.boost && absSpd > 3.5);
-      // Aggressive Smash Karts framing: bigger hero bot + high-speed FOV punch!
-      targetFov = isBoost ? 88 : 72 + Math.min(8, Math.max(0, (absSpd - 6) * 1.4));
-      const dist = underBridge ? 3.55 : isBoost ? 4.85 : 4.35;
-      const camH = underBridge ? 1.38 : isBoost ? 2.02 : 2.15;
+      // Authentic Smash Karts chase framing (Screenshots #1-#8!): crisp speed + wide forward sightline
+      targetFov = isBoost ? 84 : 70 + Math.min(7, Math.max(0, (absSpd - 8) * 1.0));
+      const dist = underBridge ? 3.8 : isBoost ? 5.3 : 4.9;
+      const camH = underBridge ? 1.48 : isBoost ? 2.22 : 2.35;
       let dx = x - Math.sin(yaw) * dist;
       let dy = y + camH;
       let dz = z - Math.cos(yaw) * dist;
@@ -2563,8 +2677,8 @@ export class ArenaEngine {
         }
       }
       desired.set(dx, dy, dz);
-      look.set(x + Math.sin(yaw) * 4.2, y + 0.95, z + Math.cos(yaw) * 4.2);
-      streakStrength = isBoost ? 1 : Math.max(0, Math.min(0.65, (absSpd - 8.5) / 6));
+      look.set(x + Math.sin(yaw) * 4.8, y + 0.85, z + Math.cos(yaw) * 4.8);
+      streakStrength = isBoost ? 0.95 : Math.max(0, Math.min(0.6, (absSpd - 12.5) / 8));
     }
 
     // Animate camera-local 3D speed streaks at high speed / boost
@@ -2626,11 +2740,22 @@ export class ArenaEngine {
     }
 
     const inp = this.readInput();
+    // Single-tap autoFire runs via sub-tick accumulator in ArenaSim.step() for MG/Bullets/Snowball/Mines.
+    // Holding fire smoothly repeats non-auto weapons (Rockets/Cannonballs/Fake Loot) without spamming autoFireItem.
+    const fireHeld = this.keys.has("Space") || this.keys.has("Enter") || this.keys.has("KeyE") || this.touchFire || this.padPrevFire;
+    if (this.onlineFireCd > 0) this.onlineFireCd = Math.max(0, this.onlineFireCd - dt);
     if (this.mode === "offline" && this.sim) {
       this.sim.setInput(this.myId, inp);
       this.acc += dt;
       let steps = 0;
       while (this.acc >= FIXED_DT && steps < 5) {
+        if (fireHeld && this.sim.phase === "playing") {
+          const meSnap = this.snapshot?.players.find((p) => p.id === this.myId);
+          if (!meSnap || (meSnap.item && meSnap.ammo > 0 && meSnap.autoFireItem !== meSnap.item)) {
+            const fevs = this.sim.fire(this.myId);
+            if (fevs.length) this.handleEvents(fevs);
+          }
+        }
         const evs = this.sim.step(FIXED_DT);
         if (evs.length) this.handleEvents(evs);
         this.acc -= FIXED_DT;
@@ -2638,10 +2763,19 @@ export class ArenaEngine {
       }
       this.snapshot = this.sim.getSnapshot();
     } else if (this.mode === "online" && this.snapshot?.phase === "playing") {
+      if (fireHeld && this.onlineFireCd <= 0) {
+        const me = this.predKart ?? this.snapshot.players.find((p) => p.id === this.myId);
+        if (me && me.item && me.ammo > 0 && me.autoFireItem !== me.item) {
+          this.onlineFireCd = 0.11;
+          this.net.sendFire();
+        }
+      }
       this.predDtAcc += dt;
       const seq = this.net.sendInput(inp);
       if (this.predKart && this.predKart.alive) {
-        stepSingleKart(this.predKart, inp, dt, this.map, this.snapshot.gearTime ?? this.time);
+        const modScale = this.snapshot.roomConfig?.modifiers === "fast" ? 1.25 : 1;
+        const gravScale = this.snapshot.roomConfig?.modifiers === "low_grav" ? 0.48 : 1;
+        stepSingleKart(this.predKart, inp, dt, this.map, this.snapshot.gearTime ?? this.time, modScale, gravScale);
         if (seq !== null) {
           this.pendingInputs.push({ seq, dt: Math.min(0.1, this.predDtAcc), input: inp });
           this.predDtAcc = 0;
